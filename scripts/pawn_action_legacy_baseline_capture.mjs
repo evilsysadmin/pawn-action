@@ -199,6 +199,10 @@ async function main() {
         } finally { await desktop.keyboard.up('z'); }
       } finally { await desktop.keyboard.up('ArrowRight'); }
 
+      // Retire completed WebGL sessions before starting the next one. Keeping
+      // several Godot/WASM contexts alive can compete for renderer resources.
+      await desktop.close();
+
       // Same stationary pistol jump: no airborne bridge in this old export.
       const jump = await browser.newPage({ viewport: { width: 1280, height: 720 } });
       await installProbe(jump);
@@ -217,10 +221,14 @@ async function main() {
         };
       }
 
+      await jump.close();
+
       const mobile = await browser.newPage({ viewport: { width: 915, height: 412 },
         isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
       await installProbe(mobile);
       await capture(mobile, index, 'mobile-landscape-ready.png', captures);
+
+      await mobile.close();
 
       // Test the ordinary pickup path, NOT the historical cold-start
       // weaponProbe which can mark weapon-changed while the screen is black.
@@ -234,6 +242,13 @@ async function main() {
         if (smgErrors.length < 12) smgErrors.push(
           'request: ' + new URL(request.url()).pathname + ' ' +
           String(request.failure()?.errorText || 'failed'));
+      });
+      // HTTP errors (including missing atlas files) do not emit requestfailed.
+      // Record bounded path/status evidence without query strings or credentials.
+      smg.on('response', response => {
+        if (response.status() >= 400 && smgErrors.length < 12) {
+          smgErrors.push('http: ' + response.status() + ' ' + new URL(response.url()).pathname);
+        }
       });
       await installProbe(smg);
       let smgReady = false;
