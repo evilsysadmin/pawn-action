@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { captureMatchedPistolJump } from './pawn_action_matched_jump.mjs';
-import { probeRealSmgFire } from './pawn_action_legacy_smg_fire_probe.mjs';
+import { probeRealSmgFire, hasUnambiguousLegacySmgSequence } from './pawn_action_legacy_smg_fire_probe.mjs';
 
 const requireE2e = createRequire(new URL('../e2e/package.json', import.meta.url));
 const ORIGIN = 'https://assets.chess-studio.shadowops.dpdns.org';
@@ -250,6 +250,12 @@ async function main() {
           smgErrors.push('http: ' + response.status() + ' ' + new URL(response.url()).pathname);
         }
       });
+      smg.on('console', message => {
+        if (['warning', 'error'].includes(message.type()) && smgErrors.length < 12 &&
+            /Matthias|WebGL|atlas|SCRIPT ERROR/i.test(message.text())) {
+          smgErrors.push('engine: ' + message.text().slice(0, 400));
+        }
+      });
       await installProbe(smg);
       let smgReady = false;
       let smgPickup = false;
@@ -267,11 +273,12 @@ async function main() {
           timeout: 45000,
         });
         smgReady = true;
-        await smg.locator('canvas').click({ position: { x: 640, y: 360 } });
+        await smg.bringToFront();
+        await smg.locator('canvas').focus();
         await smg.keyboard.down('ArrowRight');
         try {
           await smg.waitForFunction(() =>
-            window.__legacyEvents.includes('weapon-changed'), null, { timeout: 6500 });
+            window.__legacyEvents.includes('weapon-pickup'), null, { timeout: 6500 });
           smgPickup = true;
         } finally {
           await smg.keyboard.up('ArrowRight');
@@ -290,11 +297,14 @@ async function main() {
       } catch (error) {
         smgReason = String(error.message || error);
       }
+      // Snapshot pixels first, then inspect the complete event history so a
+      // death/respawn before the screenshot cannot turn pistol fire into SMG proof.
+      const image = await smg.screenshot({ fullPage: false }).catch(() => null);
       const smgEvents = await smg.evaluate(() => (
-        Array.isArray(window.__legacyEvents) ? window.__legacyEvents.slice(-50) : []
+        Array.isArray(window.__legacyEvents) ? window.__legacyEvents.slice(0, 501) : []
       )).catch(() => []);
-      const verifiedSmg = smgReady && smgPickup && smgFired &&
-        smgEvents.includes('weapon-pickup') && smgEvents.includes('weapon-changed');
+      const sequenceVerified = hasUnambiguousLegacySmgSequence(smgEvents);
+      const verifiedSmg = smgReady && smgPickup && smgFired && sequenceVerified && image !== null;
       const inputState = await smg.evaluate(() => ({
         visibility:document.visibilityState, focused:document.hasFocus(),
         active:document.activeElement?.tagName || '',
@@ -303,15 +313,15 @@ async function main() {
       })).catch(() => ({unavailable:true}));
       let smgEvidence = {
         status: 'not_proven', method: 'pistol_ready_then_authored_pickup_at_x1240',
-        ready: smgReady, weaponChanged: smgPickup,
+        ready: smgReady, weaponChanged: smgEvents.includes('weapon-changed'),
         weaponPickup: smgEvents.includes('weapon-pickup'),
         firedAfterPickup: smgFired, inputAttempts: smgAttempts,
         browserInput: inputState,
-        events: smgEvents, reason: smgReason || 'missing pickup/shot evidence',
+        events: smgEvents, sequenceVerified,
+        reason: smgReason || (!sequenceVerified ? 'ambiguous pickup/fire lifecycle' : 'missing capture evidence'),
         errors: smgErrors,
       };
       if (verifiedSmg) {
-        const image = await smg.screenshot({ fullPage: false });
         await writeFile(path.join(OUT, '51-smg-selected.png'), image);
         captures['51-smg-selected.png'] = {
           sha256: digest(image), bytes: image.length,
@@ -322,11 +332,10 @@ async function main() {
           status: 'captured_verified', method: 'pistol_ready_then_authored_pickup_at_x1240',
           ready: true, weaponChanged: true, weaponPickup: true,
           firedAfterPickup: true, inputAttempts: smgAttempts, browserInput: inputState,
-          events: smgEvents, errors: smgErrors,
+          events: smgEvents, sequenceVerified, errors: smgErrors,
         };
       } else {
-        const diagnostic = await smg.screenshot({ fullPage: false }).catch(() => null);
-        if (diagnostic) await writeFile(path.join(OUT, 'smg-unverified-diagnostic.png'), diagnostic);
+        if (image) await writeFile(path.join(OUT, 'smg-unverified-diagnostic.png'), image);
       }
       const evidence = {
         schema: 1,
