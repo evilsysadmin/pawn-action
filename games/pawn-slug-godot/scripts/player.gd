@@ -376,7 +376,8 @@ func select_weapon(id: String) -> bool:
         weapon_changed.emit(weapon, current_ammo())
         return true
     weapon = id
-    fire_cooldown = 0.0
+    # An outstanding shot recovery belongs to the player, not the selected
+    # slot. Manual swaps, pickups and empty-ammo fallback cannot cancel it.
     _fire_was_pressed = _fire_pressed()
     _art.set_weapon(weapon)
     weapon_changed.emit(weapon, current_ammo())
@@ -560,6 +561,7 @@ func _respawn() -> void:
     _jump_was_pressed = false
     _fire_was_pressed = false
     _grenade_was_pressed = false
+    fire_cooldown = 0.0
     select_weapon("pistol")
     _art.set_combat_state(0.0, invuln_remaining, false, 0.0)
     respawned.emit(hp, MAX_HP, lives)
