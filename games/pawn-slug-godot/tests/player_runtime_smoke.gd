@@ -7,6 +7,12 @@ const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
 const TraversalManager := preload("res://scripts/traversal_manager.gd")
 const EPSILON := 0.01
 
+# A local art port keeps the real player/weapon logic independent of atlas I/O.
+class WeaponArtProbe extends Node2D:
+    var selected := ""
+    func set_weapon(id: String) -> void:
+        selected = id
+
 var _failures: Array[String] = []
 
 func _initialize() -> void:
@@ -101,6 +107,37 @@ func _run() -> void:
         "HUD refleja +12 munición al mismo arma sin cambiar loadout")
     _expect(absf(selector.fire_cooldown - 0.06) <= EPSILON,
         "pickup repetido no permite acortar ráfagas de la machinegun")
+    var art_probe := WeaponArtProbe.new()
+    selector.add_child(art_probe)
+    selector._art = art_probe
+    _expect(selector.select_weapon("pistol"), "cambio manual a pistola válido")
+    _expect(absf(selector.fire_cooldown - 0.06) <= EPSILON,
+        "cambiar de arma no cancela la recuperación del último tiro")
+    _expect(art_probe.selected == "pistol", "el arma visual sigue al cambio real")
+    _expect(selector.cycle_weapon(1) and selector.weapon == "machinegun",
+        "Q/E cambia a la otra arma desbloqueada")
+    _expect(absf(selector.fire_cooldown - 0.06) <= EPSILON,
+        "alternar armas no permite disparar antes de la cadencia")
+    _expect(selector.grant_weapon("shotgun", 2) and selector.weapon == "shotgun",
+        "recoger otra arma conserva la selección automática")
+    _expect(absf(selector.fire_cooldown - 0.06) <= EPSILON,
+        "pickup de arma diferente conserva recuperación")
+    # Exercise an actual final SMG shot through the real fire-input logic.
+    selector.arsenal["machinegun"]["ammo"] = 1
+    selector.select_weapon("machinegun")
+    selector.fire_cooldown = 0.0
+    var selector_touch := TouchControls.new()
+    selector_touch._touch_enabled = true
+    selector_touch._fire = true
+    selector._touch_controls = selector_touch
+    _expect(selector._update_fire_input(Vector2.RIGHT),
+        "último disparo real de la machinegun")
+    _expect(selector.weapon == "pistol" and int(selector.arsenal["machinegun"]["ammo"]) == 0,
+        "último disparo agota munición y vuelve a pistola")
+    _expect(absf(selector.fire_cooldown - float(selector.WEAPONS["machinegun"]["cadence"])) <= EPSILON,
+        "fallback automático conserva recuperación del disparo real")
+    selector._touch_controls = null
+    selector_touch.free()
     selector.queue_free()
 
     # Godot must not turn touches on MOVE/JUMP/GR/PAUSE into ghost mouse
