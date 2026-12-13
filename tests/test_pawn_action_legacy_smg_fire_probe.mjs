@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {probeRealSmgFire, SMG_FIRE_PHASES} from '../scripts/pawn_action_legacy_smg_fire_probe.mjs';
+import {probeRealSmgFire, SMG_FIRE_PHASES, hasUnambiguousLegacySmgSequence} from '../scripts/pawn_action_legacy_smg_fire_probe.mjs';
 
 function fake(success=null, unexpected=false) {
   let shots=0, held=null;
@@ -44,4 +44,24 @@ test('unexpected error propagates and releases held input',async()=>{
   const x=fake(null,true);
   await assert.rejects(probeRealSmgFire(x.page,x.readShots),/Browser crashed/);
   assert.deepEqual(x.ups,['z']);
+});
+
+const pickup = ['ready', 'weapon-changed', 'weapon-pickup'];
+test('legacy SMG evidence accepts actual pickup then shot and subsequent ammo updates', () => {
+  assert.equal(hasUnambiguousLegacySmgSequence([...pickup, 'player-hurt', 'player-fired', 'weapon-changed']), true);
+});
+test('legacy SMG evidence rejects wrong event order, missing shot and ambiguous weapon selection', () => {
+  for (const events of [
+    ['ready','player-fired','weapon-changed','weapon-pickup'],
+    ['ready','weapon-pickup','weapon-changed','player-fired'],
+    [...pickup],
+    [...pickup,'weapon-changed','player-fired'],
+    [...pickup,'weapon-pickup','player-fired'],
+    [...pickup,'player-death','player-respawn','player-fired'],
+    [...pickup,'player-fired','player-death'],
+    [...pickup,'player-fired','player-respawn'],
+    [...pickup,'player-fired','game-over'],
+    [...pickup,'player-fired','exit'],
+    [...pickup,'player-fired',...Array(500).fill('weapon-changed')],
+  ]) assert.equal(hasUnambiguousLegacySmgSequence(events), false, JSON.stringify(events.slice(0,12)));
 });
