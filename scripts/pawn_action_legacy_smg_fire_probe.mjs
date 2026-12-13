@@ -49,3 +49,19 @@ export async function probeRealSmgFire(page, readShots) {
   }
   return {fired,attempts,startingShots,finalShots:await readShots()};
 }
+
+/** The legacy bridge emits only event types, not weapon IDs. Reject ambiguous
+ * histories (including a respawn back to pistol) rather than upgrading a
+ * generic player-fired event into misleading weapon-specific evidence. */
+export function hasUnambiguousLegacySmgSequence(events) {
+  if (!Array.isArray(events) || events.length > 500) return false;
+  const ready = events.indexOf('ready');
+  const pickup = events.indexOf('weapon-pickup');
+  if (ready < 0 || pickup <= ready || events.lastIndexOf('weapon-pickup') !== pickup) return false;
+  if (!events.slice(ready + 1, pickup).includes('weapon-changed')) return false;
+  const shot = events.indexOf('player-fired', pickup + 1);
+  if (shot < 0) return false;
+  if (events.slice(pickup + 1, shot).includes('weapon-changed')) return false;
+  return !events.slice(ready + 1).some(type =>
+    ['player-death', 'player-respawn', 'game-over', 'player-game-over', 'exit'].includes(type));
+}
