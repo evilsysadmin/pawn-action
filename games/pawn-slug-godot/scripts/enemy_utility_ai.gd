@@ -25,6 +25,11 @@ static func score_intents(context: Dictionary) -> Dictionary:
         INTENT_RETREAT: -1000.0,
         INTENT_EVADE: -1000.0,
     }
+    # A nearby grenade is a local hazard, independent of player perception.
+    # Emergency evasion must also outrank ladder/traversal archetype bonuses.
+    if not is_zero_approx(float(context.get("grenade_evade", 0.0))):
+        scores[INTENT_EVADE] = 100.0
+        return scores
     if not bool(context.get("target_known", false)):
         scores[INTENT_HOLD] = 64.0
         return scores
@@ -37,13 +42,9 @@ static func score_intents(context: Dictionary) -> Dictionary:
     var blocked := bool(context.get("blocker_ahead", false))
     var pit_ahead := bool(context.get("pit_ahead", false))
     var ladder_route := bool(context.get("ladder_route", false))
-    var grenade_evade := not is_zero_approx(float(context.get("grenade_evade", 0.0)))
     var role := String(context.get("role", ""))
     var enemy_type := String(context.get("enemy_type", "pawn"))
     var pressure_slot_available := bool(context.get("pressure_slot_available", true))
-
-    if grenade_evade:
-        scores[INTENT_EVADE] = 100.0
 
     if vertical_gap > vertical_threshold or blocked or pit_ahead or ladder_route:
         scores[INTENT_TRAVERSE] = 84.0
