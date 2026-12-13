@@ -381,6 +381,28 @@ func _run() -> void:
         }) == EnemyUtilityAI.INTENT_EVADE,
         "granada cercana interrumpe una intención normal con evasión urgente",
     )
+    # Local danger must interrupt every archetype even without a known
+    # player position or when traversal receives all its score bonuses.
+    for archetype in ["pawn", "scout", "commando", "shield", "grenadier", "queen", "knight"]:
+        for knows_target in [false, true]:
+            for evade_direction in [-1.0, 1.0]:
+                _expect(
+                    EnemyUtilityAI.choose_intent({
+                        "target_known": knows_target,
+                        "visible": knows_target,
+                        "distance": 260.0,
+                        "standoff": 260.0,
+                        "vertical_gap": 180.0,
+                        "blocker_ahead": true,
+                        "pit_ahead": true,
+                        "ladder_route": true,
+                        "grenade_evade": evade_direction,
+                        "enemy_type": archetype,
+                        "role": "assaulter",
+                    }) == EnemyUtilityAI.INTENT_EVADE,
+                    "peligro local interrumpe cualquier plan: " + archetype,
+                )
+
     _expect(
         EnemyUtilityAI.choose_intent({
             "target_known": false,
