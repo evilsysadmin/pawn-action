@@ -183,6 +183,26 @@
         if (boot) boot.classList.add("is-hidden");
         window.setTimeout(() => boot?.remove(), 120);
       };
+      // Fixed browser functions called via Godot JavaScriptBridge.get_interface.
+      // No string evaluation, including during orientation polling or ready.
+      window.pawnActionBridge = Object.freeze({
+        isTouchDevice,
+        portraitBlocked: () => Boolean(window.__pawnSlugPortraitBlocked()),
+        prefersReducedMotion: () => Boolean(
+          window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ),
+        selectedStage: () => new URLSearchParams(window.location.search).get('stage') || '',
+        visualProbeX: () => typeof window.__pawnSlugVisualProbeX === 'number'
+          ? window.__pawnSlugVisualProbeX : null,
+        visualProbeCalmRadius: () => typeof window.__pawnSlugVisualProbeCalmRadius === 'number'
+          ? window.__pawnSlugVisualProbeCalmRadius : null,
+        visualProbeWeapon: () => typeof window.__pawnSlugVisualProbeWeapon === 'string'
+          ? window.__pawnSlugVisualProbeWeapon : '',
+        notifyParent: (type) => {
+          if (type === 'ready') window.__pawnSlugGodotVisualReady();
+          window.parent.postMessage({ source: 'pawn-slug-godot', type }, '*');
+        },
+      });
       const showBootFailure = (error) => {
         if (bootFailed || canvas.classList.contains("is-ready")) return;
         bootFailed = true;

@@ -50,10 +50,8 @@ func _process(delta: float) -> void:
 func _browser_portrait() -> bool:
     if not OS.has_feature("web"):
         return false
-    return bool(JavaScriptBridge.eval(
-        "Boolean(window.__pawnSlugPortraitBlocked && window.__pawnSlugPortraitBlocked())",
-        true,
-    ))
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    return bridge != null and bool(bridge.portraitBlocked())
 
 func move_axis() -> float:
     var axis := 0.0
@@ -100,10 +98,8 @@ func _detect_touch_device() -> bool:
     if DisplayServer.is_touchscreen_available():
         return true
     if OS.has_feature("web"):
-        return bool(JavaScriptBridge.eval(
-            "Boolean((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || navigator.maxTouchPoints > 0)",
-            true,
-        ))
+        var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+        return bridge != null and bool(bridge.isTouchDevice())
     return false
 
 func _build_ui() -> void:

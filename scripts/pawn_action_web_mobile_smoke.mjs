@@ -7,12 +7,27 @@ const indexUrl = process.env.PAWN_ACTION_WEB_INDEX_URL ||
   'http://127.0.0.1:4179/index.html?stage=industrial_front_v1';
 const outputDir = process.env.PAWN_SLUG_CAPTURE_DIR || '/tmp/pawn-action-mobile';
 const viewport = { width: 915, height: 412 };
+// Match the intended protected Pages game policy: WASM compilation is allowed,
+// JavaScript string evaluation is not. Remote artwork is restricted to its
+// reviewed existing origin. Apply only to the local game document under test.
+const protectedCsp = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' https://assets.chess-studio.shadowops.dpdns.org; worker-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'";
+async function enforceProtectedPolicy(context) {
+  const target = new URL(indexUrl);
+  await context.route(url => url.origin === target.origin && url.pathname === target.pathname, async route => {
+    if (route.request().resourceType() !== 'document') return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: {
+      ...response.headers(), 'content-security-policy': protectedCsp,
+    }});
+  });
+}
 
 await mkdir(outputDir, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({
   viewport, isMobile: true, hasTouch: true, deviceScaleFactor: 1,
 });
+await enforceProtectedPolicy(context);
 const page = await context.newPage();
 const pageErrors = [];
 page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -188,6 +203,7 @@ try {
     viewport: { width: 390, height: 844 },
     isMobile: true, hasTouch: true, deviceScaleFactor: 1,
   });
+  await enforceProtectedPolicy(portraitContext);
   const portraitPage = await portraitContext.newPage();
   portraitPage.on('pageerror', (error) => pageErrors.push(String(error)));
   await portraitPage.goto(indexUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 });
