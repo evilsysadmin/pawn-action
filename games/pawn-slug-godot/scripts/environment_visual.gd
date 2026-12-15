@@ -387,6 +387,31 @@ func _draw_platforms() -> void:
                 )
                 segment_top = segment_bottom
 
+        if _theme == "night_front" and material == "metal":
+            _draw_industrial_support(left_support_x, support_y, left_anchor_y)
+            _draw_industrial_support(right_support_x, support_y, right_anchor_y)
+
+# Deep steel I-beam profile with attachment plates and a restrained lit edge.
+# These are background supports, never extra collision or landing surfaces.
+func _draw_industrial_support(x: float, top: float, bottom: float) -> void:
+    var height := bottom - top
+    if height < 14.0:
+        return
+    draw_rect(Rect2(x - 5.0, top, 10.0, height), Color("192329"), true)
+    draw_rect(Rect2(x - 3.0, top, 3.0, height), Color("39454a"), true)
+    draw_line(Vector2(x - 4.0, top), Vector2(x - 4.0, bottom), Color("556165"), 1.0)
+    draw_line(Vector2(x + 4.0, top), Vector2(x + 4.0, bottom), Color("10181c"), 1.0)
+    for y in [top + 2.0, bottom - 8.0]:
+        var plate := Rect2(x - 8.0, float(y), 16.0, 6.0)
+        draw_rect(plate, Color("2c383e"), true)
+        draw_line(plate.position, Vector2(plate.end.x, plate.position.y), Color("626d6e"), 1.0)
+        for bx in [x - 5.0, x + 5.0]:
+            draw_circle(Vector2(float(bx), float(y) + 3.0), 1.2, Color("89928d"))
+    if height >= 60.0:
+        for joint in range(1, int(height / 44.0)):
+            var y := top + float(joint) * 44.0
+            draw_rect(Rect2(x - 6.0, y, 12.0, 4.0), Color("414d51"), true)
+
 func _draw_industrial_platform_panels(platform: Rect2, trim: Color, platform_index: int) -> void:
     if platform.size.x < 26.0 or platform.size.y < 14.0:
         return
@@ -889,6 +914,23 @@ func _draw_industrial_bunker(spec: Dictionary) -> void:
     var h := float(spec.get("h", 142.0))
     var bunker := Rect2(x, y, w, h)
     draw_rect(bunker, Color(0.115, 0.125, 0.125, 0.96), true)
+    # Recessed concrete courses and water streaks; retain dark architecture
+    # behind the brighter traversal edges and characters.
+    if w >= 100.0 and h >= 80.0:
+        for row in range(int((h - 28.0) / 24.0)):
+            var sy := y + 24.0 + float(row) * 24.0
+            draw_line(Vector2(x + 5.0, sy), Vector2(x + w - 5.0, sy), Color("131a1c"), 1.5)
+            draw_line(Vector2(x + 5.0, sy + 2.0), Vector2(x + w - 5.0, sy + 2.0), Color(0.30, 0.32, 0.30, 0.30), 1.0)
+            var joint_x := x + 22.0 + float(row % 2) * 24.0
+            while joint_x < x + w - 12.0:
+                draw_line(Vector2(joint_x, sy + 2.0), Vector2(joint_x, minf(sy + 23.0, y + h - 4.0)), Color("151c1e"), 1.0)
+                joint_x += 48.0
+        for stain in range(int(w / 28.0)):
+            var sx := x + 12.0 + float(stain) * 28.0
+            var length := 12.0 + _detail_noise(stain, 73.1) * 24.0
+            draw_line(Vector2(sx, y + 22.0), Vector2(sx - 1.0, y + 22.0 + length), Color(0.05, 0.08, 0.08, 0.40), 2.0)
+        draw_rect(Rect2(x + 4.0, y + 24.0, 5.0, h - 28.0), Color("30383a"), true)
+        draw_rect(Rect2(x + w - 9.0, y + 24.0, 5.0, h - 28.0), Color("151c1e"), true)
     draw_rect(
         Rect2(bunker.position + Vector2(8.0, 9.0), Vector2(bunker.size.x - 16.0, 11.0)),
         Color(0.20, 0.17, 0.12, 0.58),
