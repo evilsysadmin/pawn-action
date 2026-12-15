@@ -100,6 +100,46 @@ try {
   }));
   assert.deepEqual(status, { ready: true, errorHidden: true, bridgeErrors: 0 });
   await success.close();
+  // A real navigation Server-Timing header identifies the loaded release.
+  // Simulate the authenticated delivery response changing independently.
+  const updates = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const updatePage = await updates.newPage();
+  const first = '1111111111111111';
+  const next = '2222222222222222';
+  let served = first, current = next, navigations = 0;
+  await updatePage.addInitScript(() => {
+    window.Engine = class { startGame() { return Promise.resolve(); } };
+  });
+  await updatePage.route('**/pawn-action-release-probe', async route => {
+    if (route.request().method() === 'HEAD') {
+      return route.fulfill({ status: 200, headers: {'X-Pawn-Action-Release': current} });
+    }
+    navigations++;
+    return route.fulfill({status: 200, contentType: 'text/html', body: html,
+      headers: {'Server-Timing': 'pawn-release;desc="' + served + '"'}});
+  });
+  await updatePage.goto('http://127.0.0.1:4179/pawn-action-release-probe');
+  await updatePage.evaluate(() => window.__pawnSlugGodotVisualReady());
+  await updatePage.waitForSelector('#release-notice:not([hidden])');
+  assert.equal(navigations, 1, 'never reload automatically');
+  await updatePage.screenshot({path: outputDir + '/web-release-update.png'});
+  await updatePage.getByRole('button', {name:'Más tarde'}).click();
+  assert.equal(await updatePage.locator('#release-notice').isHidden(), true);
+  assert.equal(navigations, 1);
+  // New navigation of the old build, then a deliberate update.
+  await updatePage.reload();
+  await updatePage.evaluate(() => window.__pawnSlugGodotVisualReady());
+  await updatePage.waitForSelector('#release-notice:not([hidden])');
+  served = next;
+  await Promise.all([updatePage.waitForEvent('load'),
+    updatePage.getByRole('button', {name:'Actualizar', exact:true}).click()]);
+  assert.equal(navigations, 3);
+  const check = updatePage.waitForResponse(response => response.request().method() === 'HEAD');
+  await updatePage.evaluate(() => window.__pawnSlugGodotVisualReady());
+  await check;
+  assert.equal(await updatePage.locator('#release-notice').isHidden(), true);
+  await updates.close();
+
   console.log('OK Pawn Action Web boot failure UI: desktop, landscape, keyboard retry, successful startup');
 } finally {
   await browser.close();
