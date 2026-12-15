@@ -165,7 +165,7 @@
         (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
         navigator.maxTouchPoints > 0
       );
-      // Godot's fixed 16:9 canvas stays landscape even on portrait phones.
+      // The touch game is intended for landscape even when the canvas expands.
       // The real browser viewport must be the authority for orientation.
       window.__pawnSlugPortraitBlocked = () =>
         isTouchDevice() && window.innerHeight > window.innerWidth;

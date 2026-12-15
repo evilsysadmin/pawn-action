@@ -179,10 +179,41 @@ async function mouseFireOnTouchDevice() {
   return { point: center, shots: after - before, touchEnabled: true };
 }
 
+// Read the actual browser compositor pixels, not just the canvas CSS box:
+// a canvas can fill the page while Godot renders internal black bars.
+async function assertRenderedEdges(targetPage, name) {
+  const shot = await targetPage.screenshot({path: outputDir + '/' + name + '.png'});
+  const edges = await targetPage.evaluate(async (data) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + data;
+    await img.decode();
+    const sample = document.createElement('canvas');
+    sample.width = img.width;
+    sample.height = img.height;
+    const ctx = sample.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const lit = (x, y) => {
+      const p = ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+      return Math.max(p[0], p[1], p[2]) > 8;
+    };
+    const fractions = [0.2, 0.35, 0.5, 0.65, 0.8];
+    return {
+      left: fractions.filter(f => lit(3, f * (img.height - 1))).length,
+      right: fractions.filter(f => lit(img.width - 4, f * (img.height - 1))).length,
+      top: fractions.filter(f => lit(f * (img.width - 1), 3)).length,
+      bottom: fractions.filter(f => lit(f * (img.width - 1), img.height - 4)).length,
+    };
+  }, shot.toString('base64'));
+  if (Object.values(edges).some(count => count < 2)) {
+    throw new Error('Unrendered viewport edge: ' + name + ' ' + JSON.stringify(edges));
+  }
+  return {phase: name, edges};
+}
+
 const results = { schema: 1, viewport, phases: [] };
 try {
   results.phases.push({ phase: 'cold', ...await boot() });
-  await page.screenshot({ path: outputDir + '/mobile-landscape-ready.png' });
+  results.phases.push(await assertRenderedEdges(page, 'mobile-landscape-ready'));
 
   results.phases.push({ phase: 'touch-fire', ...await fireViaTouch() });
   await page.screenshot({ path: outputDir + '/mobile-landscape-fire.png' });
@@ -196,6 +227,22 @@ try {
   results.phases.push({ phase: 'reload', ...await boot({ reload: true }) });
   results.phases.push({ phase: 'touch-fire-after-reload', ...await fireViaTouch() });
   await page.screenshot({ path: outputDir + '/mobile-landscape-reload.png' });
+
+  // A desktop window must fill wide and tall layouts, including live resize.
+  const desktopContext = await browser.newContext({ viewport: {width: 1600, height: 800}, deviceScaleFactor: 1 });
+  await enforceProtectedPolicy(desktopContext);
+  try {
+    const desktopPage = await desktopContext.newPage();
+    desktopPage.on('pageerror', error => pageErrors.push(String(error)));
+    await desktopPage.goto(indexUrl, {waitUntil: 'domcontentloaded', timeout: 45_000});
+    await desktopPage.waitForSelector('canvas.is-ready', {state: 'visible', timeout: 60_000});
+    results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-wide-ready'));
+    await desktopPage.setViewportSize({width: 1000, height: 800});
+    await desktopPage.waitForTimeout(500);
+    results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-tall-resize'));
+  } finally {
+    await desktopContext.close();
+  }
 
   // Godot opens its mobile Web window fullscreen. Chromium rejects resizing
   // that window in place, so use a fresh real portrait mobile context.
