@@ -180,7 +180,44 @@ func _draw_ground() -> void:
             2.0
         )
 
+    if _theme == "night_front":
+        _draw_industrial_ground_panels(edge)
     _draw_ground_texture(edge)
+
+# Industrial foreground pass. Every detail is paint inside the original
+# ground or platform rectangle; no extra traversable surfaces or collisions.
+func _draw_industrial_ground_panels(edge: Color) -> void:
+    var height := _world_size.y - _floor_y
+    if height < 30.0:
+        return
+    var lip := minf(18.0, height - 4.0)
+    draw_rect(Rect2(0.0, _floor_y + 5.0, _world_size.x, lip - 5.0), Color("343c40"))
+    draw_rect(Rect2(0.0, _floor_y + lip, _world_size.x, 3.0), Color("10171b"))
+    for index in range(ceili(_world_size.x / 96.0)):
+        var x := float(index) * 96.0
+        var width := minf(96.0, _world_size.x - x)
+        if width < 18.0:
+            continue
+        var panel := Rect2(x + 2.0, _floor_y + 8.0, width - 4.0, lip - 9.0)
+        draw_rect(panel, Color(0.12, 0.16, 0.18, 0.8), true)
+        draw_line(panel.position, Vector2(panel.end.x, panel.position.y), Color(0.54, 0.58, 0.57, 0.45), 1.0)
+        for bolt_x in [panel.position.x + 5.0, panel.end.x - 5.0]:
+            var bolt := Vector2(float(bolt_x), panel.get_center().y)
+            draw_circle(bolt, 2.0, Color("101519"))
+            draw_circle(bolt + Vector2(-0.4, -0.5), 1.05, Color("8b928d"))
+        if index % 4 == 2 and height >= 53.0:
+            var plate := Rect2(x + 12.0, _floor_y + 30.0, width - 24.0, 20.0)
+            if plate.size.x >= 24.0:
+                draw_rect(plate, Color("10181c"), true)
+                draw_rect(plate.grow(-1.0), Color("374248"), false, 1.0)
+                for slot in range(int((plate.size.x - 10.0) / 6.0)):
+                    var sx := plate.position.x + 6.0 + float(slot) * 6.0
+                    draw_line(Vector2(sx, plate.position.y + 5.0), Vector2(sx, plate.end.y - 5.0), Color("596263"), 1.0)
+        if index % 5 == 1 and height >= 65.0 and width > 50.0:
+            var start := Vector2(x + 8.0, _floor_y + 62.0)
+            var end := Vector2(x + width - 8.0, start.y)
+            draw_line(start, end, Color("0d1418"), 7.0)
+            draw_line(start - Vector2(0.0, 1.0), end - Vector2(0.0, 1.0), Color(edge.r, edge.g, edge.b, 0.35), 2.0)
 
 func _draw_ground_texture(edge: Color) -> void:
     var fleck_count := maxi(48, int(_world_size.x / 38.0))
@@ -304,6 +341,8 @@ func _draw_platforms() -> void:
 
         _draw_platform_wear(platform, material, trim, index)
         _draw_platform_material_texture(platform, material, index)
+        if _theme == "night_front" and material == "metal":
+            _draw_industrial_platform_panels(platform, trim, index)
 
         var support_y := platform.end.y
         var left_support_x := platform.position.x + 20.0
@@ -347,6 +386,32 @@ func _draw_platforms() -> void:
                     1.8,
                 )
                 segment_top = segment_bottom
+
+func _draw_industrial_platform_panels(platform: Rect2, trim: Color, platform_index: int) -> void:
+    if platform.size.x < 26.0 or platform.size.y < 14.0:
+        return
+    var face := Rect2(platform.position + Vector2(2.0, 4.0), platform.size - Vector2(4.0, 6.0))
+    draw_rect(face, Color("161f24"), true)
+    var panel_count := maxi(1, ceili(face.size.x / 52.0))
+    var panel_width := face.size.x / float(panel_count)
+    for index in range(panel_count):
+        var panel := Rect2(face.position + Vector2(float(index) * panel_width + 1.0, 1.0), Vector2(panel_width - 2.0, face.size.y - 2.0))
+        if panel.size.x < 8.0:
+            continue
+        var variation := _detail_noise(platform_index * 67 + index, 49.0)
+        draw_rect(panel, Color("28353b").lerp(Color("445057"), variation * 0.55), true)
+        draw_line(panel.position, Vector2(panel.end.x, panel.position.y), Color(0.56, 0.62, 0.63, 0.5), 1.0)
+        draw_line(Vector2(panel.position.x, panel.end.y), panel.end, Color("11191d"), 1.0)
+        if panel.size.x >= 16.0 and panel.size.y >= 7.0:
+            for bx in [panel.position.x + 4.0, panel.end.x - 4.0]:
+                var bolt := Vector2(float(bx), panel.get_center().y)
+                draw_circle(bolt, 1.9, Color("10171b"))
+                draw_circle(bolt + Vector2(-0.4, -0.5), 1.0, Color("9ba5a4"))
+        if panel.size.x >= 28.0 and panel.size.y >= 9.0 and variation > 0.60:
+            var scratch := Vector2(panel.position.x + 9.0, panel.end.y - 3.0)
+            draw_line(scratch, scratch + Vector2(8.0, -2.0), Color(trim.r, trim.g, trim.b, 0.40), 1.0)
+    # Keep the gold navigation edge bright and continuous, above the new face.
+    draw_line(platform.position, Vector2(platform.end.x, platform.position.y), trim, 3.0)
 
 func _draw_platform_material_texture(platform: Rect2, material: String, platform_index: int) -> void:
     var usable_w := maxf(1.0, platform.size.x - 18.0)
