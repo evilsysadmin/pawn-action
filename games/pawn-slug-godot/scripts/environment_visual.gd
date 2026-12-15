@@ -771,6 +771,8 @@ func _draw_story_prop(spec: Dictionary) -> void:
             _draw_industrial_watch_post(spec)
         "industrial_drain":
             _draw_industrial_drain(spec)
+        "industrial_pump_station":
+            _draw_industrial_pump_station(spec)
         "industrial_rubble_field":
             _draw_industrial_rubble_field(spec)
         _:
@@ -878,6 +880,68 @@ func _draw_industrial_watch_post(spec: Dictionary) -> void:
     draw_rect(Rect2(Vector2(tower_x + 55.0, tower_top + 17.0), Vector2(22.0, 14.0)), Color(0.92, 0.63, 0.28, 0.38), true)
     draw_line(Vector2(tower_x - 18.0, tower_top), Vector2(tower_x + 100.0, tower_top), Color(0.61, 0.47, 0.25, 0.55), 3.0)
     _draw_warm_lamp_pool(Vector2(tower_x + 43.0, tower_top + 36.0), tower_base - 8.0, 18.0)
+
+# Static world-locked architecture, not collision or interactable machinery.
+# Dark silhouettes and subdued highlights keep enemies and walkable edges clear.
+func _draw_industrial_pump_station(spec: Dictionary) -> void:
+    var x := float(spec.get("x", 0.0))
+    var y := float(spec.get("y", _floor_y))
+    var w := float(spec.get("w", 104.0))
+    var h := float(spec.get("h", 64.0))
+    if w < 90.0 or h < 54.0:
+        return
+    var bounds := Rect2(x, y - h, w, h)
+    var steel := Color("29363a")
+    var shade := Color("121c20")
+    var edge := Color("485559")
+    # Pipe feed along the back of the unit, with elbow and flanged joints.
+    var pipe := PackedVector2Array([
+        Vector2(x + 6.0, y - 4.0),
+        Vector2(x + 6.0, bounds.position.y + 11.0),
+        Vector2(x + 13.0, bounds.position.y + 4.0),
+        Vector2(bounds.end.x - 15.0, bounds.position.y + 4.0),
+        Vector2(bounds.end.x - 8.0, bounds.position.y + 11.0),
+        Vector2(bounds.end.x - 8.0, y - 4.0),
+    ])
+    draw_polyline(pipe, shade, 8.0, true)
+    draw_polyline(pipe, steel, 5.0, true)
+    draw_line(Vector2(x + 16.0, bounds.position.y + 3.0), Vector2(bounds.end.x - 18.0, bounds.position.y + 3.0), edge, 1.0)
+    for flange_x in [x + 23.0, bounds.end.x - 24.0]:
+        draw_rect(Rect2(float(flange_x) - 2.0, bounds.position.y, 4.0, 9.0), edge, true)
+    # Low foundation and motor housing.
+    var housing := Rect2(x + 15.0, bounds.position.y + 16.0, w - 30.0, h - 23.0)
+    draw_rect(Rect2(x + 8.0, y - 6.0, w - 16.0, 6.0), shade, true)
+    draw_rect(housing, steel, true)
+    draw_rect(housing, shade, false, 2.0)
+    draw_line(housing.position + Vector2(2.0, 2.0), Vector2(housing.end.x - 2.0, housing.position.y + 2.0), edge, 1.0)
+    var fan := Vector2(housing.position.x + 19.0, housing.get_center().y)
+    var radius := minf(14.0, housing.size.y * 0.36)
+    draw_circle(fan, radius + 3.0, shade)
+    draw_circle(fan, radius, Color("344347"))
+    draw_circle(fan, radius - 2.0, Color("192529"))
+    for blade in range(5):
+        var angle := float(blade) * TAU / 5.0 + 0.35
+        var root := fan + Vector2.from_angle(angle) * 3.0
+        var outer := fan + Vector2.from_angle(angle + 0.36) * (radius - 2.0)
+        var tip := fan + Vector2.from_angle(angle + 0.78) * (radius - 4.0)
+        draw_colored_polygon(PackedVector2Array([root, outer, tip]), edge)
+    draw_circle(fan, 3.0, steel)
+    draw_arc(fan, radius + 1.0, 0.0, TAU, 24, edge, 1.0, true)
+    # Service vent, pressure gauge and a valve handwheel on the return line.
+    var vent := Rect2(housing.end.x - 23.0, housing.position.y + 5.0, 17.0, housing.size.y - 10.0)
+    draw_rect(vent, shade, true)
+    for slot in range(int(vent.size.y / 5.0)):
+        var sy := vent.position.y + 2.0 + float(slot) * 5.0
+        draw_line(Vector2(vent.position.x + 2.0, sy), Vector2(vent.end.x - 2.0, sy), edge, 1.0)
+    var valve := Vector2(bounds.end.x - 8.0, y - 17.0)
+    draw_circle(valve, 6.0, shade)
+    draw_arc(valve, 5.0, 0.0, TAU, 16, Color("856746"), 1.5, true)
+    draw_line(valve - Vector2(4.0, 0.0), valve + Vector2(4.0, 0.0), Color("856746"), 1.0)
+    draw_line(valve - Vector2(0.0, 4.0), valve + Vector2(0.0, 4.0), Color("856746"), 1.0)
+    var gauge := Vector2(housing.get_center().x + 8.0, housing.position.y + 7.0)
+    draw_circle(gauge, 4.0, shade)
+    draw_circle(gauge, 2.8, Color("9b987d"))
+    draw_line(gauge, gauge + Vector2(1.0, -2.0), shade, 1.0)
 
 func _draw_industrial_drain(spec: Dictionary) -> void:
     var center := Vector2(
