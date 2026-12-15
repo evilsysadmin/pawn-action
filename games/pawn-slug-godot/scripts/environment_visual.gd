@@ -505,7 +505,33 @@ func _draw_obstacle_crates(rect: Rect2, count: int, cargo: bool) -> void:
             draw_rect(cell, edge, false, 1.6)
             draw_line(cell.position + Vector2(5.0, 5.0), cell.end - Vector2(5.0, 5.0), Color(0.74, 0.55, 0.32, 0.42), 1.5)
             draw_line(Vector2(cell.end.x - 5.0, cell.position.y + 5.0), Vector2(cell.position.x + 5.0, cell.end.y - 5.0), Color(0.18, 0.13, 0.09, 0.56), 1.5)
+            if _theme == "night_front":
+                _draw_industrial_crate_detail(cell)
             drawn += 1
+
+# Material detail is clipped by construction to the authored obstacle bounds.
+# It never adds collision geometry or changes the existing obstacle kind.
+func _draw_industrial_crate_detail(cell: Rect2) -> void:
+    if cell.size.x < 18.0 or cell.size.y < 18.0:
+        return
+    var face := cell.grow(-3.0)
+    draw_rect(face, Color("463725"), true)
+    var plank_count := maxi(2, int(face.size.y / 8.0))
+    for row in range(plank_count):
+        var h := face.size.y / float(plank_count)
+        var y := face.position.y + float(row) * h
+        var board := Rect2(face.position.x, y, face.size.x, h - 1.0)
+        var tone := 0.30 + float(row % 3) * 0.035
+        draw_rect(board, Color(tone, tone * 0.78, tone * 0.54), true)
+        draw_line(board.position + Vector2(2.0, 1.0), Vector2(board.end.x - 2.0, y + 1.0), Color(0.73, 0.58, 0.37, 0.30), 1.0)
+        if board.size.x > 16.0 and h > 5.0:
+            draw_line(Vector2(board.position.x + 5.0, y + h * 0.58), Vector2(board.end.x - 5.0, y + h * 0.72), Color(0.14, 0.10, 0.07, 0.48), 1.0)
+    draw_line(face.position + Vector2(1.0, 1.0), face.end - Vector2(1.0, 1.0), Color("27261f"), 4.0)
+    draw_line(face.position + Vector2(1.0, 1.0), face.end - Vector2(1.0, 1.0), Color("89704b"), 2.0)
+    for x in [face.position.x + 2.0, face.end.x - 2.0]:
+        draw_rect(Rect2(float(x) - 1.0, face.position.y, 3.0, face.size.y), Color("70614a"), true)
+        for y in [face.position.y + 3.0, face.end.y - 3.0]:
+            draw_circle(Vector2(float(x), float(y)), 1.15, Color("c2aa7b"))
 
 func _draw_obstacle_containers(rect: Rect2) -> void:
     var rows := 2 if rect.size.y >= 70.0 else 1
@@ -541,6 +567,16 @@ func _draw_obstacle_barrels(rect: Rect2) -> void:
         for band in [0.30, 0.72]:
             var by: float = body.position.y + body.size.y * float(band)
             draw_line(Vector2(body.position.x, by), Vector2(body.end.x, by), Color(0.45, 0.52, 0.53, 0.74), 2.0)
+        if _theme == "night_front" and body.size.x >= 12.0 and body.size.y >= 18.0:
+            var inset := body.grow(-2.0)
+            draw_rect(Rect2(inset.position.x, inset.position.y, 3.0, inset.size.y), Color(0.53, 0.63, 0.62, 0.28), true)
+            draw_rect(Rect2(inset.end.x - 4.0, inset.position.y, 4.0, inset.size.y), Color(0.04, 0.08, 0.09, 0.54), true)
+            for band in [0.30, 0.72]:
+                var by: float = body.position.y + body.size.y * float(band)
+                draw_line(Vector2(inset.position.x, by + 2.0), Vector2(inset.end.x, by + 2.0), Color("1b292c"), 2.0)
+            var label := Rect2(x - 4.0, body.position.y + body.size.y * 0.43, 8.0, 7.0)
+            draw_rect(label, Color("a89a67"), true)
+            draw_line(label.position + Vector2(2.0, 2.0), label.end - Vector2(2.0, 2.0), Color("433c29"), 1.0)
 
 func _draw_obstacle_barricade(rect: Rect2) -> void:
     draw_line(
@@ -557,6 +593,18 @@ func _draw_obstacle_barricade(rect: Rect2) -> void:
     )
     draw_line(Vector2(rect.position.x + 10.0, rect.end.y), Vector2(rect.position.x + 18.0, rect.position.y + 6.0), Color("252b2c"), 5.0)
     draw_line(Vector2(rect.end.x - 10.0, rect.end.y), Vector2(rect.end.x - 18.0, rect.position.y + 6.0), Color("252b2c"), 5.0)
+    if _theme == "night_front" and rect.size.x >= 34.0 and rect.size.y >= 24.0:
+        var left := rect.position + Vector2(8.0, 10.0)
+        var right := Vector2(rect.end.x - 8.0, rect.position.y + 10.0)
+        var lower_left := Vector2(rect.position.x + 7.0, rect.end.y - 8.0)
+        var lower_right := rect.end - Vector2(8.0, 8.0)
+        draw_line(left, lower_right, Color("8a7451"), 2.0)
+        draw_line(lower_left, right, Color("a38a5d"), 2.0)
+        for point in [left, right, lower_left, lower_right]:
+            draw_circle(point, 2.2, Color("1e2426"))
+            draw_circle(point + Vector2(-0.4, -0.5), 1.1, Color("b0a387"))
+        draw_rect(Rect2(rect.get_center() - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), Color("3b4140"), true)
+        draw_circle(rect.get_center(), 1.6, Color("a9a69a"))
 
 func _draw_obstacle_sandbags(rect: Rect2) -> void:
     var cols := maxi(2, int(rect.size.x / 24.0))
