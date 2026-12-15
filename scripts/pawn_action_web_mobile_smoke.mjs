@@ -63,95 +63,61 @@ async function boot({ reload = false } = {}) {
   return status;
 }
 
-// Real Chrome compositor touch input, held through Godot physics ticks.
-// Positions reflect the three supported Godot content-stretch projections.
-// Never inject fake Godot actions: the 'player-fired' bridge event is required.
-async function fireViaTouch() {
+// The runtime now has a single expanded, aspect-preserving projection.
+// Derive control centers from the actual canvas CSS size and the authored
+// logical bottom/right offsets. Never probe old layouts: a wrong touch can
+// toggle pause or change weapon before the intended action.
+async function expandedTarget(right, bottom) {
+  const box = await page.locator('canvas').boundingBox();
+  if (!box || box.width <= 0 || box.height <= 0) throw new Error('Missing canvas geometry');
+  const scale = Math.min(box.width / 1280, box.height / 720);
+  return {x: Math.round(box.x + box.width - right * scale),
+    y: Math.round(box.y + box.height - bottom * scale), layout: 'expanded'};
+}
+
+async function holdTouch(target, duration) {
   const client = await context.newCDPSession(page);
-  const w = viewport.width;
-  const h = viewport.height;
-  const scale = h / 720;
-  const letterbox = (w - 1280 * scale) / 2;
-  const targets = [
-    { x: w - 90, y: h - 88, layout: 'viewport' },
-    { x: letterbox + (1280 - 90) * scale, y: h - 88 * scale, layout: 'letterbox' },
-    { x: w - 90 * scale, y: h - 88 * scale, layout: 'expanded' },
-  ];
   try {
-    for (const target of targets) {
-      const before = await page.evaluate(() =>
-        window.__pawnActionEvents.filter((type) => type === 'player-fired').length);
-      await client.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ id: 1, x: Math.round(target.x), y: Math.round(target.y) }],
-      });
-      try {
-        await page.waitForTimeout(650);
-      } finally {
-        await client.send('Input.dispatchTouchEvent', {
-          type: 'touchEnd', touchPoints: [],
-        });
-      }
-      const after = await page.evaluate(() =>
-        window.__pawnActionEvents.filter((type) => type === 'player-fired').length);
-      if (after > before) return { target, shots: after - before };
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{id: 1, x: target.x, y: target.y}],
+    });
+    try {
+      await page.waitForTimeout(duration);
+    } finally {
+      await client.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
     }
-    throw new Error('Held touchscreen FIRE never emitted player-fired from Godot');
   } finally {
     await client.detach();
   }
 }
 
+async function actionCounts() {
+  return page.evaluate(() => ({
+    grenades: window.__pawnActionEvents.filter(type => type === 'grenade-thrown').length,
+    shots: window.__pawnActionEvents.filter(type => type === 'player-fired').length,
+  }));
+}
 
-/* Real Chromium touch beyond FIRE: the actual Godot grenade signal must fire.
- * Positions cover viewport, 16:9 letterbox and expanded canvas layouts. */
-async function grenadeViaTouch() {
-  const client = await context.newCDPSession(page);
-  const w = viewport.width;
-  const h = viewport.height;
-  const scale = h / 720;
-  const letterbox = (w - 1280 * scale) / 2;
-  const targets = [
-    { x: w - 84, y: h - 173, layout: 'viewport' },
-    { x: letterbox + 1196 * scale, y: 547 * scale, layout: 'letterbox' },
-    { x: w - 84 * scale, y: h - 173 * scale, layout: 'expanded' },
-  ];
-  try {
-    for (const target of targets) {
-      const before = await page.evaluate(() => ({
-        grenades: window.__pawnActionEvents.filter((type) => type === 'grenade-thrown').length,
-        shots: window.__pawnActionEvents.filter((type) => type === 'player-fired').length,
-      }));
-      await client.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ id: 1, x: Math.round(target.x), y: Math.round(target.y) }],
-      });
-      try {
-        await page.waitForTimeout(380);
-      } finally {
-        await client.send('Input.dispatchTouchEvent', {
-          type: 'touchEnd', touchPoints: [],
-        });
-      }
-      const after = await page.evaluate(() => ({
-        grenades: window.__pawnActionEvents.filter((type) => type === 'grenade-thrown').length,
-        shots: window.__pawnActionEvents.filter((type) => type === 'player-fired').length,
-      }));
-      if (after.grenades > before.grenades) {
-        // Prior layout probes may hit an unrelated control; only a touch
-        // that actually throws a grenade is evidence about GR isolation.
-        if (after.shots !== before.shots) {
-          throw new Error('Touch GR also fired an unintended bullet: ' +
-            JSON.stringify({ before, after, target }));
-        }
-        return { target, throws: after.grenades - before.grenades,
-          unwantedShots: 0 };
-      }
-    }
-    throw new Error('Held touchscreen GR never emitted grenade-thrown from Godot');
-  } finally {
-    await client.detach();
+async function fireViaTouch() {
+  const target = await expandedTarget(90, 88);
+  const before = await actionCounts();
+  await holdTouch(target, 650);
+  const after = await actionCounts();
+  if (after.shots <= before.shots || after.grenades !== before.grenades) {
+    throw new Error('Expanded FIRE touch failed: ' + JSON.stringify({target, before, after}));
   }
+  return {target, shots: after.shots - before.shots};
+}
+
+async function grenadeViaTouch() {
+  const target = await expandedTarget(84, 173);
+  const before = await actionCounts();
+  await holdTouch(target, 380);
+  const after = await actionCounts();
+  if (after.grenades <= before.grenades || after.shots !== before.shots) {
+    throw new Error('Expanded GR touch failed: ' + JSON.stringify({target, before, after}));
+  }
+  return {target, throws: after.grenades - before.grenades, unwantedShots: 0};
 }
 
 // Hybrid touchscreen + physical mouse: an actual browser mouse must still
