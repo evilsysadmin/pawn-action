@@ -2,10 +2,8 @@ extends RefCounted
 
 static func selected_stage_id(default_stage_id: String, stage_catalog: Array) -> String:
     if OS.has_feature("web"):
-        var selected = JavaScriptBridge.eval(
-            "(new URLSearchParams(window.location.search)).get('stage') || ''",
-            true,
-        )
+        var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+        var selected = bridge.selectedStage() if bridge != null else ""
         var candidate := String(selected)
         if candidate in stage_catalog:
             return candidate
@@ -23,14 +21,11 @@ static func calm_visual_capture_probe(enemies: Array[Dictionary]) -> Array[Dicti
     # respawned with the pistol) while the page boots. Production never sets them.
     if not OS.has_feature("web"):
         return enemies
-    var probe_x = JavaScriptBridge.eval(
-        "typeof window.__pawnSlugVisualProbeX === 'number' ? window.__pawnSlugVisualProbeX : null",
-        true,
-    )
-    var radius = JavaScriptBridge.eval(
-        "typeof window.__pawnSlugVisualProbeCalmRadius === 'number' ? window.__pawnSlugVisualProbeCalmRadius : null",
-        true,
-    )
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    if bridge == null:
+        return enemies
+    var probe_x = bridge.visualProbeX()
+    var radius = bridge.visualProbeCalmRadius()
     if typeof(probe_x) not in [TYPE_INT, TYPE_FLOAT] or typeof(radius) not in [TYPE_INT, TYPE_FLOAT]:
         return enemies
     var kept: Array[Dictionary] = []
@@ -45,18 +40,15 @@ static func apply_visual_capture_probe(player, stage_start_x: float, world_size:
     if not OS.has_feature("web") or player == null:
         return
 
-    var weapon_probe = JavaScriptBridge.eval(
-        "typeof window.__pawnSlugVisualProbeWeapon === 'string' ? window.__pawnSlugVisualProbeWeapon : ''",
-        true,
-    )
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    if bridge == null:
+        return
+    var weapon_probe = bridge.visualProbeWeapon()
     var weapon_id := String(weapon_probe)
     if weapon_id in ["machinegun", "shotgun", "panzerfaust"]:
         player.grant_weapon(weapon_id)
 
-    var position_probe = JavaScriptBridge.eval(
-        "typeof window.__pawnSlugVisualProbeX === 'number' ? window.__pawnSlugVisualProbeX : null",
-        true,
-    )
+    var position_probe = bridge.visualProbeX()
     if typeof(position_probe) not in [TYPE_INT, TYPE_FLOAT]:
         return
     var target_x := clampf(float(position_probe), stage_start_x, world_size.x - 96.0)

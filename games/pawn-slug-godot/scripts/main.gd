@@ -2977,16 +2977,12 @@ func _update_camera_feel(delta: float) -> void:
 func _prefers_reduced_motion() -> bool:
     if not OS.has_feature("web"):
         return false
-    var result = JavaScriptBridge.eval(
-        "Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)",
-        true,
-    )
-    return bool(result)
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    return bridge != null and bool(bridge.prefersReducedMotion())
 
 func _notify_parent(message_type: String) -> void:
     if not OS.has_feature("web"):
         return
-    if message_type == "ready":
-        JavaScriptBridge.eval("if (window.__pawnSlugGodotVisualReady) window.__pawnSlugGodotVisualReady();")
-    var message := JSON.stringify({"source": "pawn-slug-godot", "type": message_type})
-    JavaScriptBridge.eval("window.parent.postMessage(" + message + ", '*');")
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    if bridge != null:
+        bridge.notifyParent(message_type)
