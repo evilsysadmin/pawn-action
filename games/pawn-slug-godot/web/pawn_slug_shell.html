@@ -242,10 +242,7 @@
       }
       document.getElementById("release-update").addEventListener("click", () => {
         if (!availableRelease || releaseNotice.hidden) return;
-        if (missionCallback && !flushMission()) {
-          missionStatus("failed");
-          return;
-        }
+        if (missionCallback && !flushMission()) { missionStatus("failed"); return; }
         window.location.reload();
       });
       document.getElementById("release-later").addEventListener("click", () => {
@@ -282,12 +279,48 @@
       // Same-tab reload contract. A new navigation (including a login
       // exchange or cloned tab) starts fresh; no account data crosses login.
       const missionKey = stage => 'pawn-action:mission:v1:' + stage;
-      const validStage = stage => ['industrial_front_v1', 'harbor_raid_v1',
-        'alpine_fortress_v1', 'jungle_relay_v1'].includes(stage);
+      const stages = ['industrial_front_v1', 'harbor_raid_v1', 'alpine_fortress_v1', 'jungle_relay_v1'];
+      const validStage = stage => stages.includes(stage);
+      const routeKey = 'pawn-action:route:v1';
+      const lastKey = 'pawn-action:last-stage:v1';
+      const kindKey = stage => missionKey(stage) + ':kind';
       const missionEnabled = () => !(typeof window.__pawnSlugVisualProbeX === 'number' ||
         typeof window.__pawnSlugVisualProbeCalmRadius === 'number' ||
         Boolean(window.__pawnSlugVisualProbeWeapon));
       const isReload = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+      if (!isReload && missionEnabled()) {
+        try {
+          for (const stage of stages) {
+            sessionStorage.removeItem(missionKey(stage));
+            sessionStorage.removeItem(kindKey(stage));
+          }
+          sessionStorage.removeItem(routeKey);
+          sessionStorage.removeItem(lastKey);
+        } catch (_) {}
+      }
+      const missionBootStage = () => {
+        if (missionEnabled() && isReload) {
+          try {
+            const route = sessionStorage.getItem(routeKey);
+            if (route === 'menu') return '';
+            if (validStage(route)) return route;
+          } catch (_) {}
+        }
+        return new URLSearchParams(window.location.search).get('stage') || '';
+      };
+      const missionKind = stage => {
+        try {
+          if (!validStage(stage) || !sessionStorage.getItem(missionKey(stage))) return '';
+          const kind = sessionStorage.getItem(kindKey(stage));
+          return ['active', 'defeat', 'victory'].includes(kind) ? kind : 'active';
+        } catch (_) { return ''; }
+      };
+      const missionLastStage = () => {
+        try {
+          const last = sessionStorage.getItem(lastKey);
+          return validStage(last) && missionKind(last) ? last : stages.find(stage => missionKind(stage)) || '';
+        } catch (_) { return ''; }
+      };
       let missionCallback = null;
       let missionResetting = false;
       let lastMissionWriteOk = false;
@@ -301,20 +334,21 @@
       const loadMission = stage => {
         if (!validStage(stage) || !missionEnabled()) return 'blocked';
         try {
-          if (!isReload) {
-            sessionStorage.removeItem(missionKey(stage));
-            return 'missing';
-          }
+          sessionStorage.setItem(routeKey, stage);
+          sessionStorage.setItem(lastKey, stage);
+          missionResetting = false;
           const data = sessionStorage.getItem(missionKey(stage));
           return data === null ? 'missing' : 'saved:' + data;
         } catch (_) { return 'blocked'; }
       };
-      const saveMission = (stage, data) => {
+      const saveMission = (stage, data, kind) => {
         lastMissionWriteOk = false;
         if (missionResetting || !validStage(stage) || !missionEnabled() ||
             typeof data !== 'string' || !data.length || data.length > 524288) return false;
         try {
           sessionStorage.setItem(missionKey(stage), data);
+          sessionStorage.setItem(kindKey(stage), kind);
+          sessionStorage.setItem(lastKey, stage);
           lastMissionWriteOk = true;
         } catch (_) {}
         return lastMissionWriteOk;
@@ -325,11 +359,24 @@
         try { missionCallback(); } catch (_) {}
         return lastMissionWriteOk;
       };
-      const resetMission = stage => {
+      const leaveMission = stage => {
+        missionCallback = null;
+        if (!validStage(stage)) return;
+        try { sessionStorage.setItem(routeKey, 'menu'); } catch (_) {}
+      };
+      const discardMission = stage => {
         if (!validStage(stage)) return false;
         missionResetting = true;
-        try { sessionStorage.removeItem(missionKey(stage)); }
-        catch (_) { missionResetting = false; return false; }
+        try {
+          sessionStorage.removeItem(missionKey(stage));
+          sessionStorage.removeItem(kindKey(stage));
+          sessionStorage.setItem(routeKey, stage);
+        } catch (_) { missionResetting = false; return false; }
+        missionCallback = null;
+        return true;
+      };
+      const resetMission = stage => {
+        if (!discardMission(stage)) return false;
         window.location.reload();
         return true;
       };
@@ -339,8 +386,8 @@
       });
       window.pawnActionBridge = Object.freeze({
         missionEnabled, loadMission, saveMission, resetMission, missionStatus,
+        missionBootStage, missionKind, missionLastStage, leaveMission, discardMission,
         setMissionSaveCallback: callback => { missionCallback = callback; },
-
         isTouchDevice,
         portraitBlocked: () => Boolean(window.__pawnSlugPortraitBlocked()),
         prefersReducedMotion: () => Boolean(
@@ -354,7 +401,7 @@
         visualProbeWeapon: () => typeof window.__pawnSlugVisualProbeWeapon === 'string'
           ? window.__pawnSlugVisualProbeWeapon : '',
         notifyParent: (type) => {
-          if (type === 'ready') window.__pawnSlugGodotVisualReady();
+          if (type === 'ready' || type === 'menu-ready') window.__pawnSlugGodotVisualReady();
           window.parent.postMessage({ source: 'pawn-slug-godot', type }, '*');
         },
       });

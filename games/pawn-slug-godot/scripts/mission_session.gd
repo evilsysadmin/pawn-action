@@ -64,7 +64,8 @@ func save_now() -> bool:
         saved = false
         _bridge.missionStatus("failed")
         return false
-    saved = bool(_bridge.saveMission(runtime._stage_id, encoded))
+    var kind := "defeat" if runtime.player.is_game_over else ("victory" if runtime.mission_complete else "active")
+    saved = bool(_bridge.saveMission(runtime._stage_id, encoded, kind))
     _bridge.missionStatus("saved" if saved else "failed")
     return saved
 
@@ -78,3 +79,10 @@ func reset(runtime) -> bool:
         return false
     enabled = false
     return true
+
+func leave(runtime) -> void:
+    if _bridge == null:
+        return
+    save_now()
+    enabled = false
+    _bridge.leaveMission(runtime._stage_id)

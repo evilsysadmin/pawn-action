@@ -17,6 +17,9 @@ var _content: VBoxContainer
 var _fullscreen_enabled := DEFAULT_NATIVE_FULLSCREEN
 var _master_volume := DEFAULT_VOLUME
 var _last_nonzero_volume := DEFAULT_VOLUME
+var _transition_locked := false
+var _touch_button: Button
+var _touch_index := -1
 
 func _ready() -> void:
     process_mode = Node.PROCESS_MODE_ALWAYS
@@ -31,6 +34,11 @@ func _ready() -> void:
         _apply_display_mode(_fullscreen_enabled)
 
 func _input(event: InputEvent) -> void:
+    if _transition_locked:
+        return
+    if event is InputEventScreenTouch and _overlay.visible:
+        _handle_menu_touch(event)
+        return
     if not _is_pause_event(event):
         return
 
@@ -54,8 +62,34 @@ func _is_pause_event(event: InputEvent) -> bool:
         and event.button_index == JOY_BUTTON_START
     )
 
+func lock_for_transition() -> void:
+    _transition_locked = true
+    _touch_button = null
+    _touch_index = -1
+    _overlay.hide()
+
+func _handle_menu_touch(event: InputEventScreenTouch) -> void:
+    # Touch-to-mouse emulation is deliberately disabled in this project.
+    if event.pressed:
+        if _touch_index != -1:
+            return
+        for child in _content.get_children():
+            if child is Button and child.is_visible_in_tree() and child.get_global_rect().has_point(event.position):
+                _touch_button = child
+                _touch_index = event.index
+                child.grab_focus()
+                get_viewport().set_input_as_handled()
+                return
+    elif event.index == _touch_index:
+        var target := _touch_button
+        _touch_button = null
+        _touch_index = -1
+        get_viewport().set_input_as_handled()
+        if is_instance_valid(target) and target.is_visible_in_tree() and target.get_global_rect().has_point(event.position):
+            target.pressed.emit()
+
 func toggle_pause() -> void:
-    if _mission_gate:
+    if _transition_locked or _mission_gate:
         return
     if _overlay.visible:
         _resume_game()
@@ -125,6 +159,8 @@ func _build_ui() -> void:
     shell.add_child(_content)
 
 func _clear_content() -> void:
+    _touch_button = null
+    _touch_index = -1
     var focus_owner := get_viewport().gui_get_focus_owner()
     if focus_owner != null and _content.is_ancestor_of(focus_owner):
         focus_owner.release_focus()
@@ -139,21 +175,8 @@ func _render_main() -> void:
     _content.add_child(_make_button("Opciones", _render_options))
     _content.add_child(_make_button("Audio", _render_audio))
     _content.add_child(_make_button("Controles", _render_controls))
-    _content.add_child(_make_button("Nueva partida", _confirm_new_mission, true))
-    _content.add_child(_make_button("Salir del juego", _request_exit, true))
+    _content.add_child(_make_button("Salir al menú principal", _request_exit, true))
     resume.grab_focus()
-
-func _confirm_new_mission() -> void:
-    _clear_content()
-    _content.add_child(_section_title("¿NUEVA PARTIDA?"))
-    _mission_status = Label.new()
-    _mission_status.text = "Se perderá el progreso de esta misión."
-    _mission_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    _content.add_child(_mission_status)
-    _content.add_child(_make_button("Empezar de cero", func(): new_mission_requested.emit(), true))
-    var back := _make_button("Cancelar", _render_main)
-    _content.add_child(back)
-    back.grab_focus()
 
 func show_mission_gate(title: String, description: String, action: String) -> void:
     _mission_gate = true
@@ -166,7 +189,7 @@ func show_mission_gate(title: String, description: String, action: String) -> vo
     _content.add_child(_mission_status)
     var retry := _make_button(action, func(): new_mission_requested.emit())
     _content.add_child(retry)
-    _content.add_child(_make_button("Salir del juego", _request_exit, true))
+    _content.add_child(_make_button("Salir al menú principal", _request_exit, true))
     retry.grab_focus()
     get_tree().paused = true
 
@@ -324,6 +347,8 @@ func _apply_audio() -> void:
     AudioServer.set_bus_volume_db(master_bus, linear_to_db(maxf(_master_volume, 0.001)))
 
 func _request_exit() -> void:
+    if _transition_locked:
+        return
     get_tree().paused = false
     _overlay.visible = false
     exit_requested.emit()

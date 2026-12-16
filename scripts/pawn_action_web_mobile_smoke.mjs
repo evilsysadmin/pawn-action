@@ -332,13 +332,14 @@ try {
       }
       await run.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
       await run.waitForFunction(() => window.__pawnActionEvents.includes('mission-defeat-ready'), null, {timeout: 60_000});
-      await Promise.all([
-        run.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 45_000}),
-        run.keyboard.press('Enter'),
-      ]);
-      await run.waitForFunction(() => window.__pawnActionEvents.includes('ready'), null, {timeout: 60_000});
-      if (await run.evaluate(() => window.__pawnActionEvents.includes('mission-restored') || window.__pawnActionEvents.includes('mission-defeat-ready'))) {
-        throw new Error('Explicit retry retained defeated mission');
+      await run.waitForFunction(() => window.__pawnActionEvents.includes('menu-ready'), null, {timeout: 60_000});
+      await run.screenshot({path: outputDir + '/front-menu-defeat-retry.png'});
+      const readyCount = await run.evaluate(() => window.__pawnActionEvents.filter(e => e === 'ready').length);
+      const restoredCount = await run.evaluate(() => window.__pawnActionEvents.filter(e => e === 'mission-restored').length);
+      await run.keyboard.press('Enter');
+      await run.waitForFunction(n => window.__pawnActionEvents.filter(e => e === 'ready').length > n, readyCount, {timeout: 60_000});
+      if (await run.evaluate(n => window.__pawnActionEvents.filter(e => e === 'mission-restored').length !== n, restoredCount)) {
+        throw new Error('Explicit menu retry retained defeated mission');
       }
       results.phases.push({phase: 'terminal-defeat-reload', actualGodotFixture: true, secondReload: true, escapeBlocked: true, explicitRetry: true});
     } else if (process.env.CI) {
