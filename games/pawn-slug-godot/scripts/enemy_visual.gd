@@ -90,6 +90,58 @@ var _muzzle: Marker2D
 var _muzzle_flash: Polygon2D
 var _body_request: HTTPRequest
 var _body_request_url := ""
+var _facing_sign := 1.0
+var _hurt_tween: Tween
+var _impact_feedback: ImpactFeedback
+
+# One small presentation-only child per actor, no gameplay RNG, no projectile
+# or muzzle transforms and no persistent particles in mission snapshots.
+class ImpactFeedback extends Node2D:
+    const MAX_PARTICLES := 18
+    const LIFETIME := 0.38
+    var particles: Array[Dictionary] = []
+    var serial := 0
+
+    func _ready() -> void:
+        set_process(false)
+
+    func burst(height: float, facing: float, armored: bool, lethal: bool) -> void:
+        serial += 1
+        var count := 12 if lethal else (6 if armored else 5)
+        for i in range(count):
+            if particles.size() >= MAX_PARTICLES:
+                particles.pop_front()
+            var phase := float(serial * 13 + i * 7)
+            var origin := Vector2(facing * height * 0.13 + sin(phase) * height * 0.11, -height * (0.50 + 0.19 * absf(cos(phase))))
+            var velocity := Vector2(-facing * (32.0 + absf(sin(phase)) * 105.0) + cos(phase * 2.0) * 55.0, -35.0 - absf(cos(phase)) * 85.0)
+            particles.append({"origin": origin, "velocity": velocity, "age": 0.0, "metal": armored, "size": 2.0 + float(i % 3)})
+        set_process(true)
+        queue_redraw()
+
+    func _process(delta: float) -> void:
+        for i in range(particles.size() - 1, -1, -1):
+            var particle := particles[i]
+            particle["age"] = float(particle["age"]) + delta
+            if float(particle["age"]) >= LIFETIME:
+                particles.remove_at(i)
+        queue_redraw()
+        if particles.is_empty():
+            set_process(false)
+
+    func _draw() -> void:
+        for particle in particles:
+            var age := float(particle["age"])
+            var fade := 1.0 - age / LIFETIME
+            var velocity := Vector2(particle["velocity"])
+            var point := Vector2(particle["origin"]) + velocity * age + Vector2(0.0, 130.0 * age * age)
+            var radius := float(particle["size"])
+            if bool(particle["metal"]):
+                draw_line(point, point - velocity * 0.045, Color(1.0, 0.73, 0.34, fade), 1.8, true)
+                draw_circle(point, radius * 0.65, Color(1.0, 0.92, 0.64, fade))
+            else:
+                draw_circle(point, radius + age * 5.0, Color(0.74, 0.64, 0.47, fade * 0.63))
+                draw_line(point, point - velocity * 0.022, Color(0.96, 0.79, 0.51, fade * 0.68), 1.3, true)
+
 
 func _ready() -> void:
     _build_nodes()
@@ -115,8 +167,9 @@ func configure(kind: String, weapon_id: String, height: float, current_hp: int, 
 
 func sync_state(world_x: float, floor_y: float, facing: float, is_moving: bool, current_hp: int, total_hp: int, move_speed_scale: float = 1.0) -> void:
     position = Vector2(world_x, floor_y)
-    if _facing_root != null:
-        _facing_root.scale.x = -1.0 if facing < 0.0 else 1.0
+    if _facing_root != null and not dead:
+        _facing_sign = -1.0 if facing < 0.0 else 1.0
+        _facing_root.scale.x = _facing_sign
     moving = is_moving
     movement_speed_scale = clampf(move_speed_scale, 0.35, 2.8) if moving else 1.0
     max_hp = maxi(1, total_hp)
@@ -124,7 +177,7 @@ func sync_state(world_x: float, floor_y: float, facing: float, is_moving: bool, 
     if hp < _last_hp and hp > 0:
         _play_hurt()
     if hp <= 0 and not dead:
-        _play_death()
+        _play_death(_last_hp <= 0)
     _last_hp = hp
     queue_redraw()
 
@@ -260,18 +313,22 @@ func _build_nodes() -> void:
     _muzzle_flash = Polygon2D.new()
     _muzzle_flash.name = "MuzzleFlash"
     _muzzle_flash.polygon = PackedVector2Array([
-        Vector2.ZERO,
+        Vector2(-1.5, 0.0),
+        Vector2(2.5, -6.0),
+        Vector2(5.0, -2.0),
         Vector2(8.0, -3.0),
         Vector2(13.0, 0.0),
         Vector2(8.0, 3.0),
-        Vector2.ZERO,
-        Vector2(4.0, -6.0),
-        Vector2(7.0, 0.0),
-        Vector2(4.0, 6.0),
+        Vector2(5.0, 2.0),
+        Vector2(2.5, 6.0),
     ])
     _muzzle_flash.color = Color("ffb05f")
     _muzzle_flash.visible = false
     _muzzle.add_child(_muzzle_flash)
+
+    _impact_feedback = ImpactFeedback.new()
+    _impact_feedback.name = "ImpactFeedback"
+    add_child(_impact_feedback)
 
 func _apply_type() -> void:
     if _body == null:
@@ -629,25 +686,54 @@ func _apply_weapon() -> void:
     _weapon_sprite.scale = pose["scale"]
     _muzzle.position = pose["muzzle"]
 
+func _is_armored_feedback() -> bool:
+    return enemy_type in ["rook", "shield", "bishop"]
+
 func _play_hurt() -> void:
     if _facing_root == null:
         return
     if _using_initial_v4:
         _start_initial_v4_action("hurt")
-    _facing_root.modulate = Color(1.0, 0.48, 0.42, 1.0)
-    var tween := create_tween()
-    tween.tween_property(_facing_root, "modulate", Color.WHITE, 0.16)
+    if _hurt_tween != null and _hurt_tween.is_valid():
+        _hurt_tween.kill()
+    _facing_root.modulate = Color(1.0, 0.62, 0.48, 1.0)
+    _hurt_tween = create_tween()
+    _hurt_tween.tween_property(_facing_root, "modulate", Color.WHITE, 0.14)
+    if _impact_feedback != null:
+        _impact_feedback.burst(visual_height, _facing_sign, _is_armored_feedback(), false)
 
-func _play_death() -> void:
+func _play_death(restored: bool) -> void:
     dead = true
+    _fire_flash = 0.0
     if _facing_root == null:
         return
     _muzzle_flash.visible = false
+    if _hurt_tween != null and _hurt_tween.is_valid():
+        _hurt_tween.kill()
+    # Saved dead enemies must never replay a fresh casualty animation.
+    if restored:
+        _facing_root.hide()
+        return
+    if _impact_feedback != null:
+        _impact_feedback.burst(visual_height, _facing_sign, _is_armored_feedback(), true)
+    if _using_initial_v4:
+        _start_initial_v4_action("hurt")
+    # Bishop is drawn procedurally on this actor, not in the sprite root.
+    # Transfer only its body into the same casualty transform as its weapon.
+    if enemy_type == "bishop":
+        var corpse := Node2D.new()
+        corpse.name = "BishopCasualtyBody"
+        corpse.draw.connect(_draw_bishop_body.bind(corpse, 0.0))
+        _facing_root.add_child(corpse)
+        _facing_root.move_child(corpse, 0)
+    _facing_root.modulate = Color(0.90, 0.82, 0.72)
+    # Fall away from the last living facing, pause briefly, then fade.
+    # Only the dead presentation root moves; no live muzzle or hitbox shift.
     var tween := create_tween()
-    tween.set_parallel(true)
-    tween.tween_property(_facing_root, "rotation", deg_to_rad(76.0), 0.28)
-    tween.tween_property(_facing_root, "position", Vector2(-8.0, 18.0), 0.28)
-    tween.tween_property(_facing_root, "modulate:a", 0.0, 0.32)
+    tween.tween_property(_facing_root, "rotation", deg_to_rad(-76.0 * _facing_sign), 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+    tween.parallel().tween_property(_facing_root, "position", Vector2(-12.0 * _facing_sign, 12.0), 0.24)
+    tween.tween_interval(0.15)
+    tween.tween_property(_facing_root, "modulate:a", 0.0, 0.30)
 
 func _draw() -> void:
     if dead:
@@ -755,8 +841,6 @@ func _draw_idle_prop() -> void:
 
 func _draw_bishop() -> void:
     var h := visual_height
-    var body_top := -h * 0.72
-    var body_bottom := -4.0
     var telegraph := maxf(_bishop_shell_telegraph, _bishop_suppression_telegraph)
     if telegraph > 0.015:
         var suppression := _bishop_suppression_telegraph > _bishop_shell_telegraph
@@ -767,26 +851,35 @@ func _draw_bishop() -> void:
         draw_circle(Vector2(-h * 0.27, -h * 0.60), 5.0 + telegraph * 3.0, warning_color)
         draw_circle(Vector2(h * 0.27, -h * 0.60), 5.0 + telegraph * 3.0, warning_color)
 
-    draw_ellipse_shadow(Vector2(0.0, -1.0), Vector2(h * 0.36, 7.0), Color(0.02, 0.02, 0.025, 0.48))
-    draw_colored_polygon(PackedVector2Array([
+    _draw_bishop_body(self, telegraph)
+
+func _draw_bishop_body(target: Node2D, telegraph: float) -> void:
+    var h := visual_height
+    var body_top := -h * 0.72
+    var body_bottom := -4.0
+    draw_ellipse_shadow(Vector2(0.0, -1.0), Vector2(h * 0.36, 7.0), Color(0.02, 0.02, 0.025, 0.48), target)
+    target.draw_colored_polygon(PackedVector2Array([
         Vector2(-h * 0.28, body_bottom),
         Vector2(-h * 0.20, body_top),
         Vector2(h * 0.20, body_top),
         Vector2(h * 0.30, body_bottom),
     ]), Color("554462"))
-    draw_circle(Vector2(0.0, -h * 0.82), h * 0.18, Color("9ba4aa"))
-    draw_polyline(PackedVector2Array([
+    target.draw_circle(Vector2(0.0, -h * 0.82), h * 0.18, Color("9ba4aa"))
+    target.draw_polyline(PackedVector2Array([
         Vector2(-h * 0.12, -h * 0.93),
         Vector2(0.0, -h * 1.05),
         Vector2(h * 0.12, -h * 0.93),
     ]), Color("c1a75f"), 5.0)
     var visor_color := Color("ff735c") if telegraph > 0.0 else Color("e36d5a")
-    draw_circle(Vector2(-h * 0.06, -h * 0.83), 3.0 + telegraph * 1.5, visor_color)
-    draw_circle(Vector2(h * 0.06, -h * 0.83), 3.0 + telegraph * 1.5, visor_color)
+    target.draw_circle(Vector2(-h * 0.06, -h * 0.83), 3.0 + telegraph * 1.5, visor_color)
+    target.draw_circle(Vector2(h * 0.06, -h * 0.83), 3.0 + telegraph * 1.5, visor_color)
 
-func draw_ellipse_shadow(center: Vector2, radii: Vector2, color: Color) -> void:
+func draw_ellipse_shadow(center: Vector2, radii: Vector2, color: Color, target: Node2D = null) -> void:
     var points := PackedVector2Array()
     for i in range(24):
         var a := TAU * float(i) / 24.0
         points.append(center + Vector2(cos(a) * radii.x, sin(a) * radii.y))
-    draw_colored_polygon(points, color)
+    if target == null:
+        draw_colored_polygon(points, color)
+    else:
+        target.draw_colored_polygon(points, color)

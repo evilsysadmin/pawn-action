@@ -1,5 +1,4 @@
 import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { captureMatchedPistolJump } from './pawn_action_matched_jump.mjs';
@@ -160,6 +159,20 @@ async function captureDetailedCloseup(label, canvas, { followPlayer = false } = 
   captures.push({ label: `${label}-closeup`, path, kind: 'player-closeup' });
 }
 
+const expectedV6 = {
+  "pistol": "f07fa7f1493e27ebbe7d5734e9389e08e69d911ff53a5365048dc15cfd44bfbf",
+  "machinegun": "cd3dcb3bde1dba13e5251873ab7dc28054d24671f0fcf5a1952f3c27f9733cbb",
+  "shotgun": "58e32c39e21a1aab121eb7cfe59ddb146de1f61416db63a4191ac7adedcbcf65",
+  "panzerfaust": "26823f87f27ea4fa60fe4173137e9135215c37dc3bf955ab0cd0ffbb192f7c90"
+};
+function assertV6GroundContact(contact, weapon) {
+  if (contact.error || contact.generation !== 'strict-v6-polished' || contact.weapon !== weapon ||
+      contact.sha256 !== expectedV6[weapon] || contact.cellWidth !== 256 || contact.cellHeight !== 256 ||
+      ![contact.floorY, contact.collisionFootY, contact.visualFootY, contact.gap, contact.canvasGap].every(Number.isFinite) ||
+      Math.abs(contact.collisionFootY - contact.floorY) > 2 || Math.abs(contact.gap) > 6) {
+    throw new Error('Verified Strict v6 Web grounding failed: ' + JSON.stringify(contact));
+  }
+}
 const detailedStage = stageIds[0];
 const detailed = await loadStage(detailedStage, { groundContactProbe: true });
 await page.waitForFunction(() => typeof window.__pawnSlugGroundContactReport === 'string', null, { timeout: 20_000 });
@@ -167,11 +180,7 @@ const contact = JSON.parse(await page.evaluate(() => window.__pawnSlugGroundCont
 await writeFile(outputDir + '/web-matthias-ground-contact.json', JSON.stringify(contact, null, 2) + '\n');
 await page.screenshot({ path: outputDir + '/web-matthias-ground-contact.png', fullPage: false });
 console.log('MATTHIAS_WEB_GROUND_CONTACT ' + JSON.stringify(contact));
-if (contact.error || contact.generation !== 'head-integrity-v1' ||
-    ![contact.floorY, contact.collisionFootY, contact.visualFootY, contact.gap, contact.canvasGap].every(Number.isFinite) ||
-    Math.abs(contact.collisionFootY - contact.floorY) > 2 || Math.abs(contact.gap) > 6) {
-  throw new Error('Real Web idle grounding failed: ' + JSON.stringify(contact));
-}
+assertV6GroundContact(contact, 'pistol');
 const overviewPath = `${outputDir}/stage-${detailedStage}.png`;
 await page.screenshot({ path: overviewPath, fullPage: false });
 stageOverviews.push({ stageId: detailedStage, url: detailed.url, canvas: detailed.canvas, path: overviewPath });
@@ -564,35 +573,18 @@ console.log(JSON.stringify({
   captures: captures.length,
   legacyOutputPath,
 }));
-// Controlled real-Web fallback reproduction. Only Playwright blocks the newer
-// CDN banks; no runtime configuration, CDN objects or gameplay rules change.
-// This tests the exact v6 pistol bytes previously identified in visual review.
-const v6PistolUrl = 'https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/releases/f9134382bb1adb60/pawn_slug_godot_atlases_v2/matthias_pistol_godot_strict_8x11_256_v6.png';
-const v6PistolSha = 'f07fa7f1493e27ebbe7d5734e9389e08e69d911ff53a5365048dc15cfd44bfbf';
-const blockNewBanks = /^https:\/\/assets\.chess-studio\.shadowops\.dpdns\.org\/pawn-slug-godot\/matthias\/(head-integrity-v1|pose-semantics-v1)\//;
-let blocked = 0;
-const block = async route => { blocked += 1; await route.abort('failed'); };
-await page.route(blockNewBanks, block);
+// Each selected weapon must really install its pinned v6 bank at the correct
+// grounded pose. No forced CDN failure or mocked image responses.
 try {
-  const [response, fallback] = await Promise.all([
-    page.waitForResponse(r => r.url() === v6PistolUrl && r.ok(), { timeout: 45_000 }),
-    loadStage(detailedStage, { groundContactProbe: true }),
-  ]);
-  const sha256 = createHash('sha256').update(await response.body()).digest('hex');
-  await page.waitForFunction(() => typeof window.__pawnSlugGroundContactReport === 'string', null, { timeout: 20_000 });
-  const result = JSON.parse(await page.evaluate(() => window.__pawnSlugGroundContactReport));
-  const evidence = { ...result, sha256, blockedCanonicalRequests: blocked };
-  await writeFile(outputDir + '/web-matthias-v6-fallback.json', JSON.stringify(evidence, null, 2) + '\n');
-  await capture('web-matthias-v6-fallback');
-  await captureDetailedCloseup('web-matthias-v6-fallback', fallback.canvas);
-  console.log('MATTHIAS_V6_WEB_FALLBACK ' + JSON.stringify(evidence));
-  if (result.error || result.generation !== 'legacy-full' || result.cellWidth !== 256 ||
-      result.cellHeight !== 256 || blocked < 1 || sha256 !== v6PistolSha ||
-      ![result.floorY, result.collisionFootY, result.visualFootY, result.gap, result.canvasGap].every(Number.isFinite) ||
-      Math.abs(result.collisionFootY - result.floorY) > 2 || Math.abs(result.gap) > 6) {
-    throw new Error('Strict v6 fallback grounding failed: ' + JSON.stringify(evidence));
+  for (const weapon of ['machinegun', 'shotgun', 'panzerfaust']) {
+    const scene = await loadStage(detailedStage, { weaponProbe: weapon, jumpProbe: true, groundContactProbe: true });
+    await page.waitForFunction(() => typeof window.__pawnSlugGroundContactReport === 'string', null, { timeout: 20_000 });
+    const result = JSON.parse(await page.evaluate(() => window.__pawnSlugGroundContactReport));
+    await writeFile(outputDir + '/web-matthias-v6-' + weapon + '.json', JSON.stringify(result, null, 2) + '\n');
+    await captureDetailedCloseup('web-matthias-v6-' + weapon, scene.canvas);
+    console.log('MATTHIAS_V6_WEB_PRIMARY ' + JSON.stringify(result));
+    assertV6GroundContact(result, weapon);
   }
 } finally {
-  await page.unroute(blockNewBanks, block);
   await browser.close();
 }

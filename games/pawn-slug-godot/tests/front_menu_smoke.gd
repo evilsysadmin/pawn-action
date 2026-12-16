@@ -134,7 +134,8 @@ func _capture_ground_contact(game, player: CharacterBody2D) -> void:
     if settled < 5:
         return
     var generation := String(art.atlas_generation())
-    _check(generation == "head-integrity-v1", "Grounding capture must use the modern pistol atlas, got " + generation)
+    _check(generation == "strict-v6-polished", "Grounding capture must use the verified v6 pistol atlas, got " + generation)
+    _check(art.atlas_sha256() == "f07fa7f1493e27ebbe7d5734e9389e08e69d911ff53a5365048dc15cfd44bfbf", "Native v6 pistol source hash differs")
     var shape := collision.shape as RectangleShape2D
     if shape == null or sprite.sprite_frames == null:
         _check(false, "Missing grounded player shape or SpriteFrames")

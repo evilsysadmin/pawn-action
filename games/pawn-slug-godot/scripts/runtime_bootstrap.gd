@@ -117,7 +117,7 @@ static func report_ground_contact_probe(player, floor_y: float) -> void:
     var canvas_foot := sprite.get_global_transform_with_canvas() * local_foot
     var canvas_floor: Vector2 = player.get_global_transform_with_canvas() * player.to_local(Vector2(player.global_position.x, floor_y))
     var report := JSON.stringify({
-        "generation": generation, "frame": sprite.frame, "alphaLine": foot_line,
+        "generation": generation, "weapon": String(art.current_weapon()), "sha256": String(art.atlas_sha256()), "frame": sprite.frame, "alphaLine": foot_line,
         "cellWidth": cell.get_width(), "cellHeight": cell.get_height(),
         "floorY": floor_y, "collisionFootY": collision_foot, "visualFootY": visual_foot,
         "gap": collision_foot - visual_foot, "canvasGap": canvas_floor.y - canvas_foot.y,
