@@ -23,6 +23,19 @@ func _expect_combat_hud(runtime: Node) -> void:
     _expect(hud._ammo.text == ("∞" if runtime.player.current_ammo() < 0 else str(runtime.player.current_ammo())), "combat HUD reads current weapon ammunition")
     _expect(hud._status.mouse_filter == Control.MOUSE_FILTER_IGNORE and hud._objective_panel.mouse_filter == Control.MOUSE_FILTER_IGNORE, "combat HUD does not intercept input")
     _expect(hud._objective_fill.size.x >= 0.0 and hud._objective_fill.size.x <= 224.0, "combat HUD progress stays bounded")
+    for icon_name in ["PawnInsignia", "LivesIcon", "GrenadeIcon", "AmmoIcon"]:
+        var glyph := hud._status.get_node_or_null(icon_name) as TextureRect
+        _expect(glyph != null and glyph.texture != null and glyph.mouse_filter == Control.MOUSE_FILTER_IGNORE, "HUD glyph rendered: " + icon_name)
+    # Test the real weapon/ammo read path; restore the fixture's original state.
+    var original_weapon: String = runtime.player.weapon
+    var original_ammo: int = runtime.player.arsenal["machinegun"]["ammo"]
+    runtime.player.weapon = "machinegun"
+    runtime.player.arsenal["machinegun"]["ammo"] = 3
+    hud._refresh(true)
+    _expect(hud._ammo.text == "3" and hud._ammo.get_theme_color("font_color") == Color("d7b478"), "low ammunition is visibly distinct")
+    runtime.player.arsenal["machinegun"]["ammo"] = original_ammo
+    runtime.player.weapon = original_weapon
+    hud._refresh(true)
 
 func _run() -> void:
     var scene: PackedScene = load("res://main.tscn")
