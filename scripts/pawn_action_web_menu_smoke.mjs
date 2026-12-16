@@ -55,7 +55,45 @@ try {
   await page.setViewportSize({ width: 915, height: 412 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: output + '/front-menu-landscape.png' });
-  console.log('Pawn Action Web menu: real boot, play, pause, return, responsive capture');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(200);
+  const key = 'pawn-action:mission:v1:industrial_front_v1';
+  const original = await page.evaluate(k => sessionStorage.getItem(k), key);
+  if (!original) throw new Error('Missing active save at menu');
+  // Godot polls input and rebuilds the menu between rendered frames.
+  // Space independent key transitions out; a burst can be consumed in one frame.
+  const menuKey = async keyName => {
+    await page.keyboard.press(keyName, {delay: 100});
+    await page.waitForTimeout(250);
+  };
+  await page.locator('canvas').focus();
+  await menuKey('ArrowDown');
+  await menuKey('Enter');
+  await page.screenshot({ path: output + '/front-menu-new-game-confirm.png' });
+  // Cancel is deliberately focused first; Enter must not delete progress.
+  await menuKey('Enter');
+  if (await page.evaluate(k => sessionStorage.getItem(k), key) !== original) throw new Error('Cancel modified mission snapshot');
+  await menuKey('ArrowDown');
+  await menuKey('Enter');
+  await menuKey('ArrowUp');
+  await page.screenshot({ path: output + '/front-menu-new-game-selected.png' });
+  const readyBefore = await eventCount('ready');
+  const restoredBefore = await eventCount('mission-restored');
+  await menuKey('Enter');
+  try {
+    await waitEvent('ready', readyBefore);
+  } catch (error) {
+    await page.screenshot({path: output + '/front-menu-new-game-failure.png'}).catch(() => {});
+    console.error('New game confirmation state:', await page.evaluate(k => ({
+      events: window.__menuEvents,
+      hasSave: sessionStorage.getItem(k) !== null,
+      route: sessionStorage.getItem('pawn-action:route:v1'),
+    }), key));
+    throw error;
+  }
+  if (await eventCount('mission-restored') !== restoredBefore) throw new Error('New game restored old mission');
+  if (page.url() !== url.href) throw new Error('New game reloaded host');
+  console.log('Pawn Action Web menu: real boot, play, pause, return, responsive capture, cancel-safe new game');
 } finally {
   await browser.close();
 }

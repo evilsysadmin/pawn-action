@@ -171,6 +171,8 @@ func _render_home() -> void:
             saved_stage = String(bridge.missionLastStage())
     if not saved_stage.is_empty():
         _stage_button(saved_stage, "", true)
+        if _mission_kind(saved_stage) == "active":
+            _button("NUEVA PARTIDA", _confirm_new_game.bind(saved_stage))
     else:
         _button("JUGAR", _start_stage.bind("industrial_front_v1"), true)
     _button("ELEGIR ESCENARIO", _render_stages)
@@ -184,12 +186,29 @@ func _render_stages() -> void:
     _button("VOLVER", _render_home)
     _buttons[0].grab_focus()
 
-func _stage_button(stage: String, label: String, primary: bool = false) -> void:
-    var kind := ""
+func _mission_kind(stage: String) -> String:
     if OS.has_feature("web"):
         var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
         if bridge != null:
-            kind = String(bridge.missionKind(stage))
+            return String(bridge.missionKind(stage))
+    return ""
+
+func _confirm_new_game(stage: String) -> void:
+    _clear_actions()
+    _actions.add_child(_label("¿EMPEZAR DE CERO?", 26, IVORY))
+    _actions.add_child(_label("Se perderá el progreso de esta misión.", 19, BRASS))
+    var confirm := _button("EMPEZAR NUEVA PARTIDA", _retry_stage.bind(stage))
+    var cancel := _button("CANCELAR", _render_home, true)
+    # Explicit focus links survive rebuilding the action list. Default remains
+    # Cancel; selecting the destructive action requires a deliberate move.
+    confirm.focus_neighbor_bottom = confirm.get_path_to(cancel)
+    confirm.focus_neighbor_top = confirm.get_path_to(cancel)
+    cancel.focus_neighbor_top = cancel.get_path_to(confirm)
+    cancel.focus_neighbor_bottom = cancel.get_path_to(confirm)
+    cancel.grab_focus()
+
+func _stage_button(stage: String, label: String, primary: bool = false) -> void:
+    var kind := _mission_kind(stage)
     var prefix := ""
     match kind:
         "active": prefix = "CONTINUAR"
@@ -210,6 +229,9 @@ func _retry_stage(stage: String) -> void:
     if OS.has_feature("web"):
         var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
         if bridge == null or not bool(bridge.discardMission(stage)):
+            _clear_actions()
+            _actions.add_child(_label("No se pudo borrar el guardado.", 20, RUST))
+            _button("VOLVER", _render_home, true).grab_focus()
             return
     _start_stage(stage)
 
