@@ -53,7 +53,7 @@ static func capture(runtime) -> Dictionary:
             "climb_elapsed": player._climb_elapsed, "climb_from": player._climb_from,
             "climb_target": player._climb_target,
             "drop_remaining": player._drop_through_remaining,
-            "drop_body": String(player._drop_through_body.get_path()) if is_instance_valid(player._drop_through_body) else "",
+            "drop_body": String(runtime.get_path_to(player._drop_through_body)) if is_instance_valid(player._drop_through_body) else "",
         },
         "world": {
             "enemies": runtime.enemies.duplicate(true),

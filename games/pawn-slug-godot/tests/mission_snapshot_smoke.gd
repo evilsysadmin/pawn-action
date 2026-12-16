@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Snapshot := preload("res://scripts/mission_snapshot.gd")
+const Restore := preload("res://scripts/mission_restore.gd")
 var failures := 0
 
 func _initialize() -> void:
@@ -22,6 +23,24 @@ func _run() -> void:
     player.arsenal["machinegun"] = {"unlocked": true, "ammo": 17}
     runtime.enemies[0]["hp"] = 0
     runtime.pickups[0]["taken"] = true
+    # Exercise live mutable geometry and projectiles, not only player stats.
+    for index in range(runtime._setpieces.size()):
+        var item: Dictionary = runtime._setpieces[index]
+        if item["type"] == "reinforcement_wave":
+            item["_triggered"] = true
+            runtime._spawn_reinforcement_wave(item, index)
+    if not runtime._destructible_setpieces.is_empty():
+        runtime._damage_destructible(0, 100000)
+    if not runtime._collapsing_platforms.is_empty():
+        var bridge: Dictionary = runtime._collapsing_platforms[0]
+        bridge["state"] = "gone"
+        bridge["collision"].disabled = true
+        bridge["body"].visible = false
+    player.global_position.x = runtime._boss_trigger_x + 10.0
+    runtime._spawn_boss_if_needed()
+    runtime._defeat_boss()
+    runtime.projectiles.append({"position": Vector2(700, 500), "velocity": Vector2(760, 0),
+        "damage": 22, "weapon": "pistol", "explosive": false})
     var stage: String = runtime._stage_id
     var revision := Snapshot.stage_revision(runtime._stage_manifest)
     var state := Snapshot.capture(runtime)
@@ -61,5 +80,23 @@ func _run() -> void:
     invalid["world"]["node"] = runtime
     _expect(Snapshot.encode(invalid, stage, revision).is_empty(), "engine objects rejected")
     runtime.free()
+    var fresh = scene.instantiate()
+    root.add_child(fresh)
+    invalid = state.duplicate(true)
+    invalid["world"]["enemies"][0]["id"] = "unrecognized"
+    _expect(not Restore.apply(fresh, invalid), "unknown enemy rejected before scene mutation")
+    _expect(fresh.player.hp == 3 and fresh.enemies[0]["hp"] > 0, "failed preflight leaves fresh scene untouched")
+    _expect(Restore.apply(fresh, restored), "fresh scene restores validated snapshot")
+    var recaptured := Snapshot.capture(fresh)
+    _expect(not recaptured.is_empty(), "restored scene can be captured again")
+    if not recaptured.is_empty():
+        _expect(recaptured["player"] == state["player"], "player state survives scene reconstruction")
+        for key in ["enemies", "pickups", "setpieces", "boss", "boss_defeated", "projectiles", "destructible", "collapsing", "moving"]:
+            _expect(recaptured["world"][key] == state["world"][key], "world state survives: " + key)
+        _expect(fresh.enemy_visuals.size() == fresh.enemies.size(), "reinforcement visuals rebuilt without duplicates")
+        for item in fresh._destructible_setpieces:
+            if item["destroyed"]:
+                _expect(item["collision"].disabled, "destroyed barricade stays non-solid")
+    fresh.free()
     print("MISSION_SNAPSHOT_SMOKE stage=", stage, " failures=", failures)
     quit(1 if failures else 0)
