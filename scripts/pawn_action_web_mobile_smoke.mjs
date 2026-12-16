@@ -148,6 +148,19 @@ async function mouseFireOnTouchDevice() {
 // Read the actual browser compositor pixels, not just the canvas CSS box:
 // a canvas can fill the page while Godot renders internal black bars.
 async function assertRenderedEdges(targetPage, name) {
+  const box = await targetPage.evaluate(() => {
+    const canvas = document.getElementById('canvas');
+    const rect = canvas.getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+      viewportWidth: innerWidth, viewportHeight: innerHeight,
+      bufferWidth: canvas.width, bufferHeight: canvas.height };
+  });
+  if (Math.abs(box.x) > 1 || Math.abs(box.y) > 1 ||
+      Math.abs(box.width - box.viewportWidth) > 1 ||
+      Math.abs(box.height - box.viewportHeight) > 1 ||
+      Math.abs(box.bufferWidth / box.bufferHeight - box.width / box.height) > 0.02) {
+    throw new Error('Canvas does not fill the viewport without distortion: ' + name + ' ' + JSON.stringify(box));
+  }
   const shot = await targetPage.screenshot({path: outputDir + '/' + name + '.png'});
   const edges = await targetPage.evaluate(async (data) => {
     const img = new Image();
@@ -173,7 +186,7 @@ async function assertRenderedEdges(targetPage, name) {
   if (Object.values(edges).some(count => count < 2)) {
     throw new Error('Unrendered viewport edge: ' + name + ' ' + JSON.stringify(edges));
   }
-  return {phase: name, edges};
+  return {phase: name, edges, box};
 }
 
 const results = { schema: 1, viewport, phases: [] };
@@ -206,6 +219,12 @@ try {
     await desktopPage.setViewportSize({width: 1000, height: 800});
     await desktopPage.waitForTimeout(500);
     results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-tall-resize'));
+    await desktopPage.setViewportSize({width: 1920, height: 1080});
+    await desktopPage.waitForTimeout(500);
+    results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-full-hd-resize'));
+    await desktopPage.setViewportSize({width: 2560, height: 1080});
+    await desktopPage.waitForTimeout(500);
+    results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-ultrawide-resize'));
   } finally {
     await desktopContext.close();
   }
