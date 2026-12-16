@@ -66,6 +66,7 @@ func _run() -> void:
             ghost.sync_state(x, y, facing, false, 0, 100)
             _expect(ghost.dead and not ghost._facing_root.visible, "Restored casualty stays hidden")
             _expect(ghost._impact_feedback.particles.is_empty(), "Restore never replays hit FX")
+            _expect(not ghost._facing_root.has_node("BishopCasualtyBody"), "Restored dead bishop never creates a fresh corpse")
             restored.append(ghost)
     await _capture("native-enemy-impact.png")
     await create_timer(0.45).timeout
@@ -75,6 +76,9 @@ func _run() -> void:
         var facing: float = actor._facing_sign
         actor.sync_state(actor.position.x, actor.position.y, facing, false, 0, 100)
         _expect(actor.dead and not actor._muzzle_flash.visible, "Dead actor cannot display muzzle flash")
+        if actor.enemy_type == "bishop":
+            var corpse := actor._facing_root.get_node_or_null("BishopCasualtyBody") as Node2D
+            _expect(corpse != null and corpse.get_parent() == actor._facing_root and corpse.is_visible_in_tree(), "Bishop body and weapon share casualty transform")
         actor.play_fire()
         actor.sync_state(actor.position.x, actor.position.y, -facing, false, 0, 100)
         _expect(actor._facing_sign == facing, "Casualty facing stays fixed after death")
