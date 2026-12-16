@@ -93,7 +93,68 @@ try {
   }
   if (await eventCount('mission-restored') !== restoredBefore) throw new Error('New game restored old mission');
   if (page.url() !== url.href) throw new Error('New game reloaded host');
-  console.log('Pawn Action Web menu: real boot, play, pause, return, responsive capture, cancel-safe new game');
+  // Switch stages through the real menu. Leaving one stage and playing
+  // another must neither restore nor overwrite the first stage's snapshot.
+  const harborKey = 'pawn-action:mission:v1:harbor_raid_v1';
+  const returnToMenu = async () => {
+    const previous = await eventCount('menu-ready');
+    await menuKey('Escape');
+    for (let i = 0; i < 4; i++) await menuKey('ArrowDown');
+    await menuKey('Enter');
+    await waitEvent('menu-ready', previous);
+  };
+  await returnToMenu();
+  const industrialSave = await page.evaluate(k => sessionStorage.getItem(k), key);
+  if (!industrialSave) throw new Error('Missing industrial save before stage selection');
+  await menuKey('ArrowDown'); // New Game
+  await menuKey('ArrowDown'); // Choose stage
+  await menuKey('Enter');
+  await menuKey('ArrowDown'); // Harbor Raid
+  const stageReadyBefore = await eventCount('ready');
+  const stageRestoredBefore = await eventCount('mission-restored');
+  await menuKey('Enter');
+  await waitEvent('ready', stageReadyBefore);
+  if (await eventCount('mission-restored') !== stageRestoredBefore) throw new Error('Fresh harbor restored another stage');
+  await returnToMenu();
+  const slots = await page.evaluate(({key, harborKey}) => ({
+    industrial: sessionStorage.getItem(key),
+    harbor: sessionStorage.getItem(harborKey),
+    last: sessionStorage.getItem('pawn-action:last-stage:v1'),
+  }), {key, harborKey});
+  if (slots.industrial !== industrialSave || !slots.harbor || slots.last !== 'harbor_raid_v1') {
+    throw new Error('Stage switch changed another slot or lost last stage');
+  }
+  await page.reload({waitUntil: 'domcontentloaded', timeout: 45000});
+  await waitEvent('menu-ready');
+  await menuKey('Enter');
+  await waitEvent('mission-restored');
+  const route = await page.evaluate(() => sessionStorage.getItem('pawn-action:route:v1'));
+  if (route !== 'harbor_raid_v1') throw new Error('Continue selected wrong stage after menu reload');
+  await returnToMenu();
+  // Exercise the production bridge's visual-probe guards without a separate
+  // full WASM boot. Probe calls must not inspect or mutate existing slots.
+  const probeSafe = await page.evaluate(({key, harborKey}) => {
+    const bridge = window.pawnActionBridge;
+    const before = [key, harborKey, 'pawn-action:route:v1'].map(k => sessionStorage.getItem(k));
+    window.__pawnSlugVisualProbeX = 400;
+    try {
+      const invisible = bridge.missionKind('industrial_front_v1') === '' && bridge.missionLastStage() === '';
+      bridge.leaveMission('industrial_front_v1');
+      const discarded = bridge.discardMission('industrial_front_v1');
+      return invisible && !discarded && before.every((v, i) => v === sessionStorage.getItem([key, harborKey, 'pawn-action:route:v1'][i]));
+    } finally { delete window.__pawnSlugVisualProbeX; }
+  }, {key, harborKey});
+  if (!probeSafe) throw new Error('Visual probe touched real mission state');
+  // A fresh document navigation (as opposed to F5) intentionally starts
+  // a new tab-scoped session and must not carry the previous slots over.
+  const fresh = new URL(url);
+  fresh.searchParams.set('stage', 'industrial_front_v1');
+  await page.goto(fresh.href, {waitUntil: 'domcontentloaded', timeout: 45000});
+  await waitEvent('ready');
+  if (await eventCount('mission-restored') || await page.evaluate(k => sessionStorage.getItem(k) !== null, harborKey)) {
+    throw new Error('Fresh navigation retained previous tab mission slots');
+  }
+  console.log('Pawn Action Web menu: real boot, play, pause, return, responsive capture, cancel-safe new game, stage isolation, probe isolation, fresh navigation');
 } finally {
   await browser.close();
 }
