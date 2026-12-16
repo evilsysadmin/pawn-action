@@ -8,7 +8,6 @@ const WEAPON_LABELS := {
 }
 # Low ammunition is relative to each weapon's normal supply.
 const LOW_AMMO := {"machinegun": 18, "shotgun": 5, "panzerfaust": 2}
-const EXTRACTION_X := 5050.0
 const HEALTH_PIPS := 3
 const MARGIN := 20.0
 const MAX_HUD_SCALE := 1.35
@@ -180,6 +179,16 @@ func _layout() -> void:
         MARGIN if fits else MARGIN + STATUS_SIZE.y * hud_scale + 8.0
     )
 
+# The loaded stage, not the first map's coordinates, owns the route.
+# Floor intermediate percentages so 100% is never displayed before extraction.
+func _stage_progress_percent(world_x: float) -> int:
+    var start := float(_root.get("_stage_start_x"))
+    var extraction := float(_root.get("_extraction_x"))
+    if extraction <= start:
+        return 0
+    var ratio := clampf((world_x - start) / (extraction - start), 0.0, 1.0)
+    return floori(ratio * 100.0)
+
 func _refresh(force: bool) -> void:
     if _player == null or not is_instance_valid(_player):
         return
@@ -189,8 +198,7 @@ func _refresh(force: bool) -> void:
     var grenades := int(_player.get("grenades"))
     var weapon := String(_player.get("weapon"))
     var ammo := int(_player.call("current_ammo")) if _player.has_method("current_ammo") else -1
-    var progress := clampf(_player.global_position.x / EXTRACTION_X, 0.0, 1.0)
-    var percent := int(round(progress * 100.0))
+    var percent := _stage_progress_percent(_player.global_position.x)
     var boss_spawned := bool(_root.get("boss_spawned"))
     var boss_defeated := bool(_root.get("boss_defeated"))
     var mission_complete := bool(_root.get("mission_complete"))
