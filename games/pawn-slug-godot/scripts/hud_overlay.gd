@@ -6,6 +6,8 @@ const WEAPON_LABELS := {
     "shotgun": "ESCOPETA",
     "panzerfaust": "PANZERFAUST",
 }
+# Low ammunition is relative to each weapon's normal supply.
+const LOW_AMMO := {"machinegun": 18, "shotgun": 5, "panzerfaust": 2}
 const EXTRACTION_X := 5050.0
 const HEALTH_PIPS := 3
 const MARGIN := 20.0
@@ -20,6 +22,9 @@ var _root: Node
 var _player: CharacterBody2D
 var _status: Panel
 var _objective_panel: Panel
+var _accent: ColorRect
+var _last_hp := -1
+var _damage_flash: Tween
 var _health_value: Label
 var _health_segments: Array[ColorRect] = []
 var _lives: Label
@@ -90,22 +95,50 @@ func _rect(parent: Control, node_name: String, rect: Rect2, color: Color) -> Col
     parent.add_child(shape)
     return shape
 
+# Small authored vector insignia, independent of the runtime sprite banks.
+func _glyph(parent: Control, node_name: String, origin: Vector2, paths: String, tint: Color) -> TextureRect:
+    var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24"><g fill="#ffffff">%s</g></svg>' % paths
+    var image := Image.new()
+    var glyph := TextureRect.new()
+    glyph.name = node_name
+    glyph.position = origin
+    glyph.size = Vector2(18, 18)
+    glyph.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    glyph.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+    glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    if image.load_svg_from_string(svg) == OK:
+        glyph.texture = ImageTexture.create_from_image(image)
+    glyph.modulate = tint
+    parent.add_child(glyph)
+    return glyph
+
+func _flash_damage() -> void:
+    if _damage_flash != null and _damage_flash.is_valid():
+        _damage_flash.kill()
+    _accent.color = Color("e77761")
+    _damage_flash = create_tween()
+    _damage_flash.tween_property(_accent, "color", GOLD, 0.32)
+
 func _build_status() -> void:
     _status = _panel("CombatStatus", STATUS_SIZE)
-    _rect(_status, "Accent", Rect2(1, 10, 3, 80), GOLD)
-    _label(_status, "Callsign", "MATTHIAS", Rect2(14, 7, 126, 20), 16, GOLD)
+    _accent = _rect(_status, "Accent", Rect2(1, 10, 3, 80), GOLD)
+    _glyph(_status, "PawnInsignia", Vector2(14, 8), '<circle cx="12" cy="5.5" r="3.5"/><path d="M9 10h6l2 7h3v3H4v-3h3z"/>', GOLD)
+    _label(_status, "Callsign", "MATTHIAS", Rect2(36, 7, 126, 20), 16, GOLD)
     _label(_status, "HealthCaption", "SALUD", Rect2(165, 8, 56, 18), 11, MUTED)
     _health_value = _label(_status, "HealthValue", "", Rect2(224, 6, 65, 20), 15, INK, HORIZONTAL_ALIGNMENT_RIGHT)
     for i in range(HEALTH_PIPS):
         _health_segments.append(_rect(_status, "HealthPip%d" % i, Rect2(14 + i * 93, 30, 89, 8), TRACK))
     _rect(_status, "Divider", Rect2(14, 47, 276, 1), Color(0.64, 0.69, 0.68, 0.20))
     _label(_status, "LivesCaption", "VIDAS", Rect2(14, 53, 54, 15), 11, MUTED)
-    _lives = _label(_status, "LivesValue", "", Rect2(14, 68, 54, 24), 22, INK)
+    _glyph(_status, "LivesIcon", Vector2(14, 72), '<path d="M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zm-1 5v4H7v2h4v4h2v-4h4v-2h-4V7z" fill-rule="evenodd"/>', MUTED)
+    _lives = _label(_status, "LivesValue", "", Rect2(36, 68, 32, 24), 22, INK)
     _label(_status, "GrenadesCaption", "GRANADAS", Rect2(74, 53, 77, 15), 11, MUTED)
-    _grenades = _label(_status, "GrenadesValue", "", Rect2(74, 68, 70, 24), 22, INK)
+    _glyph(_status, "GrenadeIcon", Vector2(74, 72), '<path d="M11 5h4V3h4v2h-2v3h-2v2c4 1 6 4 6 7 0 3-3 5-9 5s-9-2-9-5c0-3 2-6 6-7V7h2zM8 14v2h8v-2zM8 18v1h8v-1z" fill-rule="evenodd"/>', MUTED)
+    _grenades = _label(_status, "GrenadesValue", "", Rect2(96, 68, 48, 24), 22, INK)
     _rect(_status, "AmmoDivider", Rect2(151, 54, 1, 36), Color(0.64, 0.69, 0.68, 0.20))
     _weapon = _label(_status, "WeaponCaption", "", Rect2(162, 53, 127, 15), 11, GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
-    _ammo = _label(_status, "AmmoValue", "", Rect2(162, 68, 127, 24), 22, INK, HORIZONTAL_ALIGNMENT_RIGHT)
+    _glyph(_status, "AmmoIcon", Vector2(162, 72), '<path d="M3 9l2-5 2 5v9H3zm7 0l2-5 2 5v9h-4zm7 0l2-5 2 5v9h-4zM3 20h4v1H3zm7 0h4v1h-4zm7 0h4v1h-4z"/>', GOLD)
+    _ammo = _label(_status, "AmmoValue", "", Rect2(185, 68, 104, 24), 22, INK, HORIZONTAL_ALIGNMENT_RIGHT)
 
 func _build_objective() -> void:
     _objective_panel = _panel("ObjectivePanel", OBJECTIVE_SIZE)
@@ -151,6 +184,9 @@ func _refresh(force: bool) -> void:
         return
     _last_signature = signature
 
+    if _last_hp >= 0 and hp < _last_hp and not force:
+        _flash_damage()
+    _last_hp = hp
     var health_color := Color("e77761") if hp <= 1 else (GOLD if hp == 2 else Color("8ec69a"))
     _health_value.text = "%d / %d" % [hp, HEALTH_PIPS]
     _health_value.add_theme_color_override("font_color", health_color)
@@ -161,7 +197,8 @@ func _refresh(force: bool) -> void:
     _grenades.add_theme_color_override("font_color", MUTED if grenades <= 0 else INK)
     _weapon.text = String(WEAPON_LABELS.get(weapon, weapon.to_upper()))
     _ammo.text = "∞" if ammo < 0 else str(ammo)
-    _ammo.add_theme_color_override("font_color", Color("e77761") if ammo == 0 else INK)
+    var low_ammo := ammo >= 0 and ammo <= int(LOW_AMMO.get(weapon, 0))
+    _ammo.add_theme_color_override("font_color", Color("e77761") if ammo == 0 else (GOLD if low_ammo else INK))
 
     var objective_color := GOLD
     var objective_ratio := float(percent) / 100.0
