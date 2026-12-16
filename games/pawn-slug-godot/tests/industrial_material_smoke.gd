@@ -1,9 +1,9 @@
 extends SceneTree
 
-const Environment := preload("res://scripts/environment_visual.gd")
+const EnvironmentVisualScript := preload("res://scripts/environment_visual.gd")
 
 func _initialize() -> void:
-    var environment = Environment.new()
+    var environment = EnvironmentVisualScript.new()
     root.add_child(environment)
     var empty: Array[Rect2] = []
     environment.configure(Vector2(1280.0, 720.0), 610.0, empty, empty, "night_front")
