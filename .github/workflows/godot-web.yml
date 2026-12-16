@@ -182,6 +182,12 @@ jobs:
           node --check scripts/pawn_action_web_mobile_smoke.mjs
           PAWN_SLUG_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" PAWN_ACTION_DEFEAT_FIXTURE="$RUNNER_TEMP/pawn-action-defeat.fixture" node scripts/pawn_action_web_mobile_smoke.mjs
           PAWN_SLUG_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" node scripts/pawn_action_web_menu_smoke.mjs
+      # Temporary bounded diagnostic on PR #50's branch. No release uploads.
+      - name: Review historical Matthias pistol identities (read-only)
+        if: ${{ github.event_name == 'pull_request' && github.head_ref == 'test/matthias-real-ground-contact' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        run: python3 scripts/pawn_action_matthias_identity_review.py --out visual-evidence
       - name: Capture actual rendered Game Over and menu lifecycle in Godot
         shell: bash
         timeout-minutes: 3
