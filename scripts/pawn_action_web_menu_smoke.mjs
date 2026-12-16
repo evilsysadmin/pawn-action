@@ -1,0 +1,50 @@
+import { createRequire } from 'node:module';
+import { mkdir } from 'node:fs/promises';
+const require = createRequire(new URL('../e2e/package.json', import.meta.url));
+const { chromium } = require('playwright');
+const output = process.env.PAWN_SLUG_CAPTURE_DIR || '/tmp/pawn-action-menu';
+await mkdir(output, { recursive: true });
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+await page.addInitScript(() => {
+  window.__menuEvents = [];
+  window.addEventListener('message', e => {
+    if (e.data?.source === 'pawn-slug-godot') window.__menuEvents.push(e.data.type);
+  });
+});
+const eventCount = type => page.evaluate(t => window.__menuEvents.filter(x => x === t).length, type);
+const waitEvent = (type, previous = 0) => page.waitForFunction(
+  ({ type, previous }) => window.__menuEvents.filter(x => x === type).length > previous,
+  { type, previous }, { timeout: 90000 });
+try {
+  const url = new URL(process.env.PAWN_ACTION_WEB_INDEX_URL || 'http://127.0.0.1:4179/index.html');
+  url.search = '';
+  await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await waitEvent('menu-ready');
+  await page.waitForSelector('canvas.is-ready', { state: 'visible' });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: output + '/front-menu-desktop.png' });
+  if (await eventCount('ready')) throw new Error('Normal boot unexpectedly entered gameplay');
+  // The actual menu owns keyboard focus; Enter activates the focused Play button.
+  await page.keyboard.press('Enter');
+  await waitEvent('ready');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: output + '/pause-return-menu.png' });
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(80);
+  }
+  await page.keyboard.press('Enter');
+  await waitEvent('menu-ready', 1);
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: output + '/front-menu-return.png' });
+  if (await eventCount('exit')) throw new Error('Local exit escaped to legacy launcher');
+  if (page.url() !== url.href) throw new Error('Returning to menu navigated/reloaded Web host');
+  await page.setViewportSize({ width: 915, height: 412 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: output + '/front-menu-landscape.png' });
+  console.log('Pawn Action Web menu: real boot, play, pause, return, responsive capture');
+} finally {
+  await browser.close();
+}
