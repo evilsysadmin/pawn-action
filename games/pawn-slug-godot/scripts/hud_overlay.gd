@@ -11,6 +11,9 @@ const LOW_AMMO := {"machinegun": 18, "shotgun": 5, "panzerfaust": 2}
 const EXTRACTION_X := 5050.0
 const HEALTH_PIPS := 3
 const MARGIN := 20.0
+const MAX_HUD_SCALE := 1.35
+const MIN_RENDER_SCALE := 0.80
+const METER_WIDTH := 224.0
 const STATUS_SIZE := Vector2(304.0, 100.0)
 const OBJECTIVE_SIZE := Vector2(250.0, 72.0)
 const GOLD := Color("d7b478")
@@ -33,7 +36,9 @@ var _weapon: Label
 var _ammo: Label
 var _objective_title: Label
 var _objective: Label
+var _objective_track: ColorRect
 var _objective_fill: ColorRect
+var _boss_ticks: Array[ColorRect] = []
 var _last_signature := ""
 
 func _ready() -> void:
@@ -144,17 +149,35 @@ func _build_objective() -> void:
     _objective_panel = _panel("ObjectivePanel", OBJECTIVE_SIZE)
     _objective_title = _label(_objective_panel, "ObjectiveCaption", "OPERACIÓN", Rect2(13, 7, 224, 18), 11, MUTED)
     _objective = _label(_objective_panel, "Objective", "", Rect2(13, 24, 224, 25), 16, INK)
-    _rect(_objective_panel, "ProgressTrack", Rect2(13, 56, 224, 5), TRACK)
+    _objective_track = _rect(_objective_panel, "ProgressTrack", Rect2(13, 56, METER_WIDTH, 5), TRACK)
     _objective_fill = _rect(_objective_panel, "ProgressFill", Rect2(13, 56, 0, 5), GOLD)
+    for i in range(1, 4):
+        var tick := _rect(_objective_panel, "ArmorTick%d" % i,
+            Rect2(13 + METER_WIDTH * float(i) / 4.0 - 1.0, 53, 2, 9), Color("171b20"))
+        tick.hide()
+        _boss_ticks.append(tick)
+
+# Keep small-screen lettering readable without enlarging the world or touch
+# controls. Logical canvas sizes and actual window sizes may differ.
+func _hud_scale(view_size: Vector2, window_size: Vector2) -> float:
+    if view_size.x <= 0.0 or view_size.y <= 0.0 or window_size.x <= 0.0 or window_size.y <= 0.0:
+        return 1.0
+    var render_scale := minf(window_size.x / view_size.x, window_size.y / view_size.y)
+    var boost := clampf(MIN_RENDER_SCALE / render_scale, 1.0, MAX_HUD_SCALE)
+    # Do not force a second row merely to enlarge the cards.
+    var side_by_side_limit := (view_size.x - 3.0 * MARGIN) / (STATUS_SIZE.x + OBJECTIVE_SIZE.x)
+    return minf(boost, maxf(1.0, side_by_side_limit))
 
 func _layout() -> void:
-    var width := get_viewport().get_visible_rect().size.x
+    var view_size := get_viewport().get_visible_rect().size
+    var hud_scale := _hud_scale(view_size, Vector2(get_window().size))
+    _status.scale = Vector2.ONE * hud_scale
+    _objective_panel.scale = Vector2.ONE * hud_scale
     _status.position = Vector2(MARGIN, MARGIN)
-    # Landscape uses the opposite corner; a constrained view stacks the cards.
-    var fits := width >= STATUS_SIZE.x + OBJECTIVE_SIZE.x + 3.0 * MARGIN
+    var fits := view_size.x >= (STATUS_SIZE.x + OBJECTIVE_SIZE.x) * hud_scale + 3.0 * MARGIN
     _objective_panel.position = Vector2(
-        maxf(MARGIN, width - MARGIN - OBJECTIVE_SIZE.x) if fits else MARGIN,
-        MARGIN if fits else MARGIN + STATUS_SIZE.y + 8.0
+        maxf(MARGIN, view_size.x - MARGIN - OBJECTIVE_SIZE.x * hud_scale) if fits else MARGIN,
+        MARGIN if fits else MARGIN + STATUS_SIZE.y * hud_scale + 8.0
     )
 
 func _refresh(force: bool) -> void:
@@ -202,6 +225,7 @@ func _refresh(force: bool) -> void:
 
     var objective_color := GOLD
     var objective_ratio := float(percent) / 100.0
+    var boss_active := boss_spawned and not boss_defeated and not mission_complete and boss_hp >= 0
     _objective_title.text = "OPERACIÓN"
     if mission_complete:
         _objective.text = "MISIÓN COMPLETA"
@@ -210,13 +234,22 @@ func _refresh(force: bool) -> void:
     elif boss_defeated:
         _objective.text = "EXTRACCIÓN  →"
         objective_color = Color("8ec69a")
-    elif boss_spawned and boss_hp >= 0:
-        _objective_title.text = "PANZER ROOK"
+    elif boss_active:
+        _objective_title.text = "PANZER ROOK · JEFE"
         _objective.text = "%d / %d" % [boss_hp, boss_max_hp]
-        objective_color = Color("e77761")
+        objective_color = Color("e77761") if boss_hp * 4 > boss_max_hp else Color("f2b063")
         objective_ratio = clampf(float(boss_hp) / float(maxi(1, boss_max_hp)), 0.0, 1.0)
     else:
         _objective.text = "AVANCE  ·  %d%%" % percent
     _objective.add_theme_color_override("font_color", objective_color)
     _objective_fill.color = objective_color
-    _objective_fill.size.x = 224.0 * objective_ratio
+    _objective_fill.size.x = METER_WIDTH * objective_ratio
+    _objective_title.add_theme_color_override("font_color", objective_color if boss_active else MUTED)
+    var meter_y := 53.0 if boss_active else 56.0
+    var meter_height := 9.0 if boss_active else 5.0
+    _objective_track.position.y = meter_y
+    _objective_track.size.y = meter_height
+    _objective_fill.position.y = meter_y
+    _objective_fill.size.y = meter_height
+    for tick in _boss_ticks:
+        tick.visible = boss_active
