@@ -15,8 +15,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: pawn-action-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Only superseded revisions of one PR may cancel each other.
+  # Main pushes produce independent release evidence; manual reviews must not cancel them.
+  group: pawn-action-ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GODOT_VERSION: '4.7.2'
