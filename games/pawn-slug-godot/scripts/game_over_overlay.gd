@@ -17,6 +17,11 @@ func present(progress: float, reduced_motion: bool) -> void:
     stack.add_child(_label("S H A D O W O P S   /   O P E R A C I Ó N   F A L L I D A", 17, Color("d6a078")))
     var title := _label("GAME OVER", 100, Color("f2ddc7"))
     title.name = "GameOverTitle"
+    # Use the same embedded fallback font on native and Web, not an OS font.
+    var display_font := FontVariation.new()
+    display_font.base_font = ThemeDB.fallback_font
+    display_font.variation_embolden = 0.65
+    title.add_theme_font_override("font", display_font)
     title.add_theme_constant_override("outline_size", 6)
     title.add_theme_color_override("font_outline_color", Color("411d1a"))
     stack.add_child(title)

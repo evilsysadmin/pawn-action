@@ -75,6 +75,11 @@ func _build_title() -> void:
     add_child(_content)
     _content.add_child(_label("S H A D O W O P S   /   A R C A D E", 15, BRASS))
     var title := _label("PAWN ACTION", 80, IVORY)
+    # Use the same embedded fallback font on native and Web, not an OS font.
+    var display_font := FontVariation.new()
+    display_font.base_font = ThemeDB.fallback_font
+    display_font.variation_embolden = 0.65
+    title.add_theme_font_override("font", display_font)
     title.add_theme_constant_override("outline_size", 5)
     title.add_theme_color_override("font_outline_color", Color("171b20"))
     _content.add_child(title)
@@ -159,7 +164,7 @@ func _button(value: String, action: Callable, primary: bool = false) -> Button:
 
 func _render_home() -> void:
     _clear_actions()
-    _button("JUGAR  →", _start_stage.bind("industrial_front_v1"), true)
+    _button("JUGAR", _start_stage.bind("industrial_front_v1"), true)
     _button("ELEGIR ESCENARIO", _render_stages)
     _button("CONTROLES", _render_controls)
     _buttons[0].grab_focus()
@@ -168,7 +173,7 @@ func _render_stages() -> void:
     _clear_actions()
     for stage in STAGES:
         _button(String(stage[1]).to_upper(), _start_stage.bind(String(stage[0])))
-    _button("← VOLVER", _render_home)
+    _button("VOLVER", _render_home)
     _buttons[0].grab_focus()
 
 func _render_controls() -> void:
@@ -177,7 +182,7 @@ func _render_controls() -> void:
     _actions.add_child(_label("Z  ·  Disparar     X  ·  Granada", 20, IVORY))
     _actions.add_child(_label("1–4 / Q / E  ·  Armas     ESC  ·  Pausa", 20, IVORY))
     _actions.add_child(_label("Mando y controles táctiles disponibles.", 17, BRASS))
-    _button("← VOLVER", _render_home)
+    _button("VOLVER", _render_home)
     _buttons[0].grab_focus()
 
 func _input(event: InputEvent) -> void:
