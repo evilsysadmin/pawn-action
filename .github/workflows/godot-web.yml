@@ -83,6 +83,7 @@ jobs:
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/impact_visual_smoke.gd
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/casing_visual_smoke.gd
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/muzzle_visual_smoke.gd
+          "$godot" --headless --path games/pawn-slug-godot --script res://tests/front_menu_smoke.gd
       - name: All four campaign stages remain traversable
         shell: bash
         run: |
@@ -141,6 +142,7 @@ jobs:
           PAWN_SLUG_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" PAWN_SLUG_CAPTURE_STAGES=industrial_front_v1 node scripts/pawn_slug_godot_pr_capture.mjs
           node --check scripts/pawn_action_web_mobile_smoke.mjs
           PAWN_SLUG_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" node scripts/pawn_action_web_mobile_smoke.mjs
+          PAWN_SLUG_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" node scripts/pawn_action_web_menu_smoke.mjs
       - name: Build SHA-bound Chromium visual review packet (not visual approval)
         shell: bash
         env:
