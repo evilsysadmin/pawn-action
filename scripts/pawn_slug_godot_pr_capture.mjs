@@ -310,52 +310,80 @@ const matchedSmgProof = {
 // Capture jump from a fresh, enemy-calm starting lane instead of the area
 // reached after running and firing, where overhead platforms may cancel lift.
 // A real Godot bridge event fires only after >=80 px of physics ascent.
-const jumpStage = await loadStage(detailedStage, { weaponProbe: 'machinegun', jumpProbe: true });
-if (!(await page.evaluate(() => window.__pawnSlugCaptureEvents.includes('weapon-changed')))) {
-  throw new Error('SMG jump probe did not equip machinegun');
+// A slow shared runner can starve the PNG transport despite a correct jump.
+// Allow one fresh, independently verified recording only for insufficient
+// compositor frames. Never retry a failed ascent, landing, boot or crop gate.
+async function recordSmgJump(attempt) {
+  const jumpStage = await loadStage(detailedStage, { weaponProbe: 'machinegun', jumpProbe: true });
+  if (!(await page.evaluate(() => window.__pawnSlugCaptureEvents.includes('weapon-changed')))) {
+    throw new Error('SMG jump probe did not equip machinegun');
+  }
+  await jumpStage.canvasLocator.click({ position: { x: jumpStage.canvas.width / 2, y: jumpStage.canvas.height / 2 } });
+  const count = type => page.evaluate(t => window.__pawnSlugCaptureEvents.filter(event => event === t).length, type);
+  const airborneBefore = await count('player-airborne');
+  const landedBefore = await count('player-landed');
+  const screencast = await page.context().newCDPSession(page);
+  const jumpFrames = [];
+  screencast.on('Page.screencastFrame', ({ data, sessionId }) => {
+    if (jumpFrames.length < 160) jumpFrames.push(Buffer.from(data, 'base64'));
+    void screencast.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+  });
+  await screencast.send('Page.startScreencast', {
+    format: 'png', everyNthFrame: 1, maxWidth: 1280, maxHeight: 720,
+  });
+  try {
+    await page.keyboard.down('ArrowRight');
+    await page.keyboard.down('Space');
+    // Preserve the same input duration and native compositor resolution.
+    await page.waitForTimeout(2600);
+  } finally {
+    await page.keyboard.up('Space');
+    await page.keyboard.up('ArrowRight');
+    await screencast.send('Page.stopScreencast').catch(() => {});
+    await screencast.detach().catch(() => {});
+  }
+  const airborneAfter = await count('player-airborne');
+  let landedAfter = await count('player-landed');
+  if (airborneAfter > airborneBefore && landedAfter <= landedBefore) {
+    // Preserve diagnostic samples even when the real landing gate fails.
+    await page.waitForFunction(before =>
+      window.__pawnSlugCaptureEvents.filter(type => type === 'player-landed').length > before,
+      landedBefore, { timeout: 4_000 }).catch(error => {
+        if (error.name !== 'TimeoutError') throw error;
+      });
+    landedAfter = await count('player-landed');
+  }
+  const physicsPassed = airborneAfter > airborneBefore && landedAfter > landedBefore;
+  const accepted = physicsPassed && jumpFrames.length >= 16;
+  const dir = accepted ? outputDir + '/jump-screencast-source'
+    : outputDir + '/jump-screencast-rejected-' + attempt;
+  await mkdir(dir, { recursive: true });
+  for (let i = 0; i < jumpFrames.length; i += 1) {
+    await writeFile(dir + '/frame-' + String(i).padStart(3, '0') + '.png', jumpFrames[i]);
+  }
+  await writeFile(dir + '/capture.json', JSON.stringify({
+    source: 'chromium-cdp-compositor', sourceFrameCount: jumpFrames.length,
+    durationMs: 2600, selectedFrameCount: 16, attempt, accepted,
+    airborneBefore, airborneAfter, landedBefore, landedAfter,
+  }, null, 2) + '\n');
+  if (!physicsPassed) {
+    throw new Error('Real SMG jump failed ascent or landing gate: ' +
+      JSON.stringify({ airborneBefore, airborneAfter, landedBefore, landedAfter }));
+  }
+  return { jumpStage, jumpFrames, airborneBefore, airborneAfter, landedBefore, landedAfter, accepted };
 }
-await jumpStage.canvasLocator.click({ position: { x: jumpStage.canvas.width / 2, y: jumpStage.canvas.height / 2 } });
-const airborneBefore = await page.evaluate(() =>
-  window.__pawnSlugCaptureEvents.filter((type) => type === 'player-airborne').length);
-const landedBefore = await page.evaluate(() =>
-  window.__pawnSlugCaptureEvents.filter((type) => type === 'player-landed').length);
-// Chromium page.screenshot() blocks WebGL readback long enough to miss the
-// entire 80px jump in both previous attempts. Record real compositor frames
-// continuously with CDP; sample them into the existing PNG review contract.
-const screencast = await page.context().newCDPSession(page);
-const jumpFrames = [];
-screencast.on('Page.screencastFrame', ({ data, sessionId }) => {
-  if (jumpFrames.length < 160) jumpFrames.push(Buffer.from(data, 'base64'));
-  void screencast.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
-});
-await screencast.send('Page.startScreencast', {
-  format: 'png', everyNthFrame: 1, maxWidth: 1280, maxHeight: 720,
-});
-try {
-  await page.keyboard.down('ArrowRight');
-  await page.keyboard.down('Space');
-  // Capture the complete ascent, apex and landing. No sequential screenshots.
-  await page.waitForTimeout(2600);
-} finally {
-  await page.keyboard.up('Space');
-  await page.keyboard.up('ArrowRight');
-  await screencast.send('Page.stopScreencast').catch(() => {});
-  await screencast.detach().catch(() => {});
+
+let jumpRecording = await recordSmgJump(1);
+if (!jumpRecording.accepted) {
+  console.warn('SMG jump compositor under-sampled (' + jumpRecording.jumpFrames.length +
+    ' frames); physics passed, recording one fresh attempt');
+  jumpRecording = await recordSmgJump(2);
 }
-// Preserve the original compositor samples even when the frame-count or
-// crop gate fails. They are the only trustworthy diagnosis of this visual path.
-const screencastDir = `${outputDir}/jump-screencast-source`;
-await mkdir(screencastDir, { recursive: true });
-for (let i = 0; i < jumpFrames.length; i += 1) {
-  await writeFile(`${screencastDir}/frame-${String(i).padStart(3, '0')}.png`, jumpFrames[i]);
+if (!jumpRecording.accepted) {
+  throw new Error('Chromium screencast delivered fewer than 16 real jump frames on both attempts; last count: ' +
+    jumpRecording.jumpFrames.length);
 }
-await writeFile(`${screencastDir}/capture.json`, JSON.stringify({
-  source: 'chromium-cdp-compositor', sourceFrameCount: jumpFrames.length,
-  durationMs: 2600, selectedFrameCount: 16,
-}, null, 2) + '\n');
-if (jumpFrames.length < 16) {
-  throw new Error('Chromium screencast delivered fewer than 16 real jump frames: ' + jumpFrames.length);
-}
+const { jumpStage, jumpFrames, airborneBefore, airborneAfter, landedBefore, landedAfter } = jumpRecording;
 for (let frame = 0; frame < 16; frame += 1) {
   const label = `55-smg-jump-fall-${String(frame).padStart(2, '0')}`;
   const path = `${outputDir}/${label}.png`;
@@ -370,16 +398,6 @@ for (const frame of [0, 3, 7, 11, 15]) {
   const label = `55-smg-jump-fall-${String(frame).padStart(2, '0')}-closeup`;
   captures.push({ label, path: `${outputDir}/${label}.png`, kind: 'player-closeup' });
 }
-const airborneAfter = await page.evaluate(() =>
-  window.__pawnSlugCaptureEvents.filter((type) => type === 'player-airborne').length);
-if (airborneAfter <= airborneBefore) {
-  throw new Error('Real SMG jump never ascended 80px during compositor recording');
-}
-await page.waitForFunction((before) =>
-  window.__pawnSlugCaptureEvents.filter((type) => type === 'player-landed').length > before,
-  landedBefore, { timeout: 4_000 });
-const landedAfter = await page.evaluate(() =>
-  window.__pawnSlugCaptureEvents.filter((type) => type === 'player-landed').length);
 await page.waitForTimeout(100);
 await capture('56-smg-landed');
 await captureDetailedCloseup('56-smg-landed', jumpStage.canvas, { followPlayer: true });
