@@ -197,8 +197,14 @@ func _confirm_new_game(stage: String) -> void:
     _clear_actions()
     _actions.add_child(_label("¿EMPEZAR DE CERO?", 26, IVORY))
     _actions.add_child(_label("Se perderá el progreso de esta misión.", 19, BRASS))
-    _button("EMPEZAR NUEVA PARTIDA", _retry_stage.bind(stage))
+    var confirm := _button("EMPEZAR NUEVA PARTIDA", _retry_stage.bind(stage))
     var cancel := _button("CANCELAR", _render_home, true)
+    # Explicit focus links survive rebuilding the action list. Default remains
+    # Cancel; selecting the destructive action requires a deliberate move.
+    confirm.focus_neighbor_bottom = confirm.get_path_to(cancel)
+    confirm.focus_neighbor_top = confirm.get_path_to(cancel)
+    cancel.focus_neighbor_top = cancel.get_path_to(confirm)
+    cancel.focus_neighbor_bottom = cancel.get_path_to(confirm)
     cancel.grab_focus()
 
 func _stage_button(stage: String, label: String, primary: bool = false) -> void:

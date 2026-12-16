@@ -32,3 +32,5 @@ Preserve the merged horizontal-only camera and its full-HD/ultrawide viewport ga
 ## Explicit new game from the title
 
 With an active saved mission, the home menu offers New Game below Continue. Confirmation defaults to Cancel; accepting discards only the selected stage and launches a fresh Godot scene. Browser smoke verifies cancel leaves the exact snapshot untouched and confirm starts fresh without a document navigation.
+
+Keyboard confirmation uses explicit up/down focus links, with Cancel initially focused. Chromium sequences input across rendered frames and captures the selected destructive action plus failure diagnostics if the scene transition does not occur.

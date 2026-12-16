@@ -1,0 +1,16 @@
+name: Signal staging after green main CI
+on:
+  workflow_run:
+    workflows: ['Pawn Action · Godot / Web CI']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: pawn-action-staging-notify-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  signal:
+    uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@67178752874ddd180d4f033345a5316afa15407d
+    secrets:
+      infra_actions_token: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}
