@@ -695,6 +695,14 @@ func _play_death(restored: bool) -> void:
         _impact_feedback.burst(visual_height, _facing_sign, _is_armored_feedback(), true)
     if _using_initial_v4:
         _start_initial_v4_action("hurt")
+    # Bishop is drawn procedurally on this actor, not in the sprite root.
+    # Transfer only its body into the same casualty transform as its weapon.
+    if enemy_type == "bishop":
+        var corpse := Node2D.new()
+        corpse.name = "BishopCasualtyBody"
+        corpse.draw.connect(_draw_bishop_body.bind(corpse, 0.0))
+        _facing_root.add_child(corpse)
+        _facing_root.move_child(corpse, 0)
     _facing_root.modulate = Color(0.90, 0.82, 0.72)
     # Fall away from the last living facing, pause briefly, then fade.
     # Only the dead presentation root moves; no live muzzle or hitbox shift.
@@ -805,8 +813,6 @@ func _draw_idle_prop() -> void:
 
 func _draw_bishop() -> void:
     var h := visual_height
-    var body_top := -h * 0.72
-    var body_bottom := -4.0
     var telegraph := maxf(_bishop_shell_telegraph, _bishop_suppression_telegraph)
     if telegraph > 0.015:
         var suppression := _bishop_suppression_telegraph > _bishop_shell_telegraph
@@ -817,26 +823,35 @@ func _draw_bishop() -> void:
         draw_circle(Vector2(-h * 0.27, -h * 0.60), 5.0 + telegraph * 3.0, warning_color)
         draw_circle(Vector2(h * 0.27, -h * 0.60), 5.0 + telegraph * 3.0, warning_color)
 
-    draw_ellipse_shadow(Vector2(0.0, -1.0), Vector2(h * 0.36, 7.0), Color(0.02, 0.02, 0.025, 0.48))
-    draw_colored_polygon(PackedVector2Array([
+    _draw_bishop_body(self, telegraph)
+
+func _draw_bishop_body(target: Node2D, telegraph: float) -> void:
+    var h := visual_height
+    var body_top := -h * 0.72
+    var body_bottom := -4.0
+    draw_ellipse_shadow(Vector2(0.0, -1.0), Vector2(h * 0.36, 7.0), Color(0.02, 0.02, 0.025, 0.48), target)
+    target.draw_colored_polygon(PackedVector2Array([
         Vector2(-h * 0.28, body_bottom),
         Vector2(-h * 0.20, body_top),
         Vector2(h * 0.20, body_top),
         Vector2(h * 0.30, body_bottom),
     ]), Color("554462"))
-    draw_circle(Vector2(0.0, -h * 0.82), h * 0.18, Color("9ba4aa"))
-    draw_polyline(PackedVector2Array([
+    target.draw_circle(Vector2(0.0, -h * 0.82), h * 0.18, Color("9ba4aa"))
+    target.draw_polyline(PackedVector2Array([
         Vector2(-h * 0.12, -h * 0.93),
         Vector2(0.0, -h * 1.05),
         Vector2(h * 0.12, -h * 0.93),
     ]), Color("c1a75f"), 5.0)
     var visor_color := Color("ff735c") if telegraph > 0.0 else Color("e36d5a")
-    draw_circle(Vector2(-h * 0.06, -h * 0.83), 3.0 + telegraph * 1.5, visor_color)
-    draw_circle(Vector2(h * 0.06, -h * 0.83), 3.0 + telegraph * 1.5, visor_color)
+    target.draw_circle(Vector2(-h * 0.06, -h * 0.83), 3.0 + telegraph * 1.5, visor_color)
+    target.draw_circle(Vector2(h * 0.06, -h * 0.83), 3.0 + telegraph * 1.5, visor_color)
 
-func draw_ellipse_shadow(center: Vector2, radii: Vector2, color: Color) -> void:
+func draw_ellipse_shadow(center: Vector2, radii: Vector2, color: Color, target: Node2D = null) -> void:
     var points := PackedVector2Array()
     for i in range(24):
         var a := TAU * float(i) / 24.0
         points.append(center + Vector2(cos(a) * radii.x, sin(a) * radii.y))
-    draw_colored_polygon(points, color)
+    if target == null:
+        draw_colored_polygon(points, color)
+    else:
+        target.draw_colored_polygon(points, color)
