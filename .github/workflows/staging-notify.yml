@@ -6,11 +6,12 @@ on:
     branches: [main]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: pawn-action-staging-notify-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 jobs:
   signal:
-    uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@67178752874ddd180d4f033345a5316afa15407d
+    uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@6d22411a7685bef29859f7780578bcdbf51792df
     secrets:
       infra_actions_token: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}
