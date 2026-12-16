@@ -1,5 +1,6 @@
 extends SceneTree
 
+const SetpieceVisual := preload("res://scripts/setpiece_visual.gd")
 var _failures: Array[String] = []
 var _capture_dir := OS.get_environment("PAWN_ACTION_MENU_CAPTURE_DIR")
 
@@ -29,6 +30,45 @@ func _capture(filename: String) -> void:
         return
     var error := image.save_png(_capture_dir.path_join(filename))
     _check(error == OK, "Could not save rendered menu evidence: " + filename)
+
+func _setpiece_evidence() -> void:
+    var gallery := Node2D.new()
+    root.add_child(gallery)
+    var backdrop := ColorRect.new()
+    backdrop.size = Vector2(1280.0, 720.0)
+    backdrop.color = Color("182023")
+    gallery.add_child(backdrop)
+    var kinds := ["destructible_barricade", "destructible_platform", "bunker_turret"]
+    var subjects: Array[Node2D] = []
+    for row in range(kinds.size()):
+        for column in range(3):
+            var art := SetpieceVisual.new()
+            var size := Vector2(220.0, 100.0) if row != 1 else Vector2(260.0, 30.0)
+            art.configure(kinds[row], size, "night_front" if row == 0 else "harbor_dusk")
+            art.position = Vector2(250.0 + float(column) * 390.0, 210.0 + float(row) * 190.0)
+            art.set_health_ratio([1.0, 0.32, 0.0][column])
+            art.set_destroyed(column == 2)
+            art.set_process(false)
+            gallery.add_child(art)
+            subjects.append(art)
+            _check(art._fragments.is_empty(), "Restored damage state must not replay impacts")
+            if row == 0:
+                var title := Label.new()
+                title.text = ["INTACT", "DAMAGED", "DESTROYED"][column]
+                title.position = Vector2(art.position.x - 75.0, 32.0)
+                title.add_theme_font_size_override("font_size", 22)
+                gallery.add_child(title)
+    await _capture("native-setpiece-damage-stages.png")
+    for art in subjects:
+        for i in range(12):
+            art.pulse_damage(0.3, false)
+        _check(art._fragments.size() == SetpieceVisual.MAX_FRAGMENTS, "Cosmetic fragment cap")
+        art._advance_damage_fx(0.12)
+    await _capture("native-setpiece-impact.png")
+    for art in subjects:
+        art._advance_damage_fx(SetpieceVisual.FRAGMENT_SECONDS)
+        _check(art._fragments.is_empty(), "Fragments expire completely")
+    gallery.free()
 
 # Use the actual opaque pixels of the loaded canonical idle bank, not the
 # nominal packing line or the actor origin. A sparse transparent fringe must
@@ -106,6 +146,7 @@ func _capture_ground_contact(game, player: CharacterBody2D) -> void:
         _check(absf(gap) <= 6.0, "Idle frame %d visual boot gap %.2f exceeds 6 world pixels" % [index, gap])
 
 func _run() -> void:
+    await _setpiece_evidence()
     root.set_meta("pawn_action_boot_routed", true)
     change_scene_to_file("res://front_menu.tscn")
     if not await _wait_scene("res://front_menu.tscn"):
