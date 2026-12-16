@@ -69,6 +69,39 @@ func _run() -> void:
     var player = _make_player(world, Vector2(0.0, 137.0))
     await physics_frame
 
+    # A full-height side-scroller follows X, never the jump arc. Exercise
+    # the real camera script on a movable parent independently of atlas I/O.
+    var camera_parent := Node2D.new()
+    camera_parent.position = Vector2(800.0, 568.0)
+    world.add_child(camera_parent)
+    var traversal_camera = preload("res://scripts/responsive_camera.gd").new()
+    camera_parent.add_child(traversal_camera)
+    _expect_vector(traversal_camera.global_position, Vector2(800.0, 360.0),
+        "camera starts centered on the authored vertical playfield")
+    for jump_y in [450.0, 330.0, 450.0, 568.0]:
+        camera_parent.position = Vector2(900.0, jump_y)
+        traversal_camera._sync_target()
+        _expect_vector(traversal_camera.global_position, Vector2(900.0, 360.0),
+            "jump changes player Y without changing camera Y")
+    camera_parent.free()
+
+    var landing_probe = MainRuntime.new()
+    landing_probe.camera = Camera2D.new()
+    landing_probe.combat_audio = preload("res://scripts/combat_audio.gd").new()
+    for intensity in [0.0, 0.5, 1.0]:
+        landing_probe._on_player_landed(intensity)
+        _expect_vector(landing_probe._camera_kick, Vector2.ZERO,
+            "landing at any intensity must not kick the camera")
+    landing_probe._add_camera_kick(Vector2.RIGHT, 5.0)
+    _expect_vector(landing_probe._camera_kick, Vector2(5.0, 0.0),
+        "combat camera feedback remains available")
+    landing_probe._on_player_landed(1.0)
+    _expect_vector(landing_probe._camera_kick, Vector2(5.0, 0.0),
+        "landing neither adds to nor erases existing combat feedback")
+    landing_probe.camera.free()
+    landing_probe.combat_audio.free()
+    landing_probe.free()
+
     # Re-selecting the already equipped pistol must never let key spam
     # reset fire cooldown / semi-auto edge state. A single unlocked weapon
     # is not a cycle target, but same-weapon ammo updates still reach the HUD.
