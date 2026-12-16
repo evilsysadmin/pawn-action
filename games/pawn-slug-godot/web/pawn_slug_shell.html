@@ -287,7 +287,7 @@
         visualProbeWeapon: () => typeof window.__pawnSlugVisualProbeWeapon === 'string'
           ? window.__pawnSlugVisualProbeWeapon : '',
         notifyParent: (type) => {
-          if (type === 'ready') window.__pawnSlugGodotVisualReady();
+          if (type === 'ready' || type === 'menu-ready') window.__pawnSlugGodotVisualReady();
           window.parent.postMessage({ source: 'pawn-slug-godot', type }, '*');
         },
       });

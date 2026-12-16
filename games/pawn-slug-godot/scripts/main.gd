@@ -14,6 +14,9 @@ const SetpieceVisual := preload("res://scripts/setpiece_visual.gd")
 const StageGeometryPolicy := preload("res://scripts/stage_geometry_policy.gd")
 const StageManifestLoader := preload("res://scripts/stage_manifest_loader.gd")
 const RuntimeBootstrap := preload("res://scripts/runtime_bootstrap.gd")
+const GameOverOverlay := preload("res://scripts/game_over_overlay.gd")
+const MENU_SCENE := "res://front_menu.tscn"
+const GAME_OVER_SECONDS := 4.0
 const DEFAULT_STAGE_ID := "industrial_front_v1"
 const STAGE_CATALOG := ["industrial_front_v1", "harbor_raid_v1", "alpine_fortress_v1", "jungle_relay_v1"]
 const VIEW_SIZE := Vector2(1280.0, 720.0)
@@ -177,6 +180,8 @@ var extraction_visual
 var environment_visual
 var _parallax_root: Node2D
 var _startup_ready_sent := false
+var _run_ending := false
+var _returning_to_menu := false
 var _camera_kick := Vector2.ZERO
 var _reduced_motion := false
 var _hostile_fire_gap_remaining := 0.0
@@ -231,6 +236,11 @@ func _ready() -> void:
     queue_redraw()
 
 func _selected_stage_id() -> String:
+    if get_tree().root.has_meta("pawn_action_next_stage"):
+        var selected := String(get_tree().root.get_meta("pawn_action_next_stage"))
+        get_tree().root.remove_meta("pawn_action_next_stage")
+        if selected in STAGE_CATALOG:
+            return selected
     return RuntimeBootstrap.selected_stage_id(DEFAULT_STAGE_ID, STAGE_CATALOG)
 
 func _apply_visual_capture_probe() -> void:
@@ -466,12 +476,32 @@ func _on_touch_weapon_cycle_requested(step: int) -> void:
     player.cycle_weapon(step)
 
 func _on_pause_exit_requested() -> void:
+    if not _run_ending:
+        _return_to_main_menu()
+
+func _lock_gameplay_for_menu() -> void:
+    set_process(false)
+    set_physics_process(false)
     touch_controls.release_all()
+    touch_controls.hide()
+    touch_controls.process_mode = Node.PROCESS_MODE_DISABLED
+    pause_menu.lock_for_transition()
+
+func _return_to_main_menu() -> void:
+    if _returning_to_menu:
+        return
+    _returning_to_menu = true
+    _lock_gameplay_for_menu()
+    get_tree().root.set_meta("pawn_action_boot_routed", true)
+    # The standalone game stays in the same authenticated Web session.
+    # Do not emit the legacy launcher "exit" event or quit the engine.
+    call_deferred("_finish_menu_return")
+
+func _finish_menu_return() -> void:
     get_tree().paused = false
-    if OS.has_feature("web"):
-        _notify_parent("exit")
-    else:
-        get_tree().quit()
+    var error := get_tree().change_scene_to_file(MENU_SCENE)
+    if error != OK:
+        push_error("Pawn Action: could not return to main menu")
 
 func _on_player_hurt(_current_hp: int, _max_hp: int) -> void:
     combat_audio.play_hurt()
@@ -537,10 +567,25 @@ func _on_player_respawned(_current_hp: int, _max_hp: int, _lives_remaining: int)
     _notify_parent("player-respawn")
 
 func _on_player_game_over() -> void:
+    if _run_ending or _returning_to_menu:
+        return
+    _run_ending = true
     enemy_projectiles.clear()
     thrown_grenades.clear()
-    _sync_hud()
+    _lock_gameplay_for_menu()
+    $HUD.hide()
+    var overlay := GameOverOverlay.new()
+    overlay.name = "GameOver"
+    add_child(overlay)
+    overlay.present(clampf(player.global_position.x / maxf(_extraction_x, 1.0), 0.0, 1.0), _reduced_motion)
     _notify_parent("gameover")
+    # Let the final death pose settle before freezing the battlefield.
+    get_tree().create_timer(0.78, true, false, true).timeout.connect(_freeze_finished_run)
+    get_tree().create_timer(GAME_OVER_SECONDS, true, false, true).timeout.connect(_return_to_main_menu)
+
+func _freeze_finished_run() -> void:
+    if _run_ending and not _returning_to_menu:
+        get_tree().paused = true
 
 func _sync_hud() -> void:
     if status_bar == null:

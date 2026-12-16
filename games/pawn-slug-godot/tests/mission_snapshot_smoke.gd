@@ -1,0 +1,102 @@
+extends SceneTree
+
+const Snapshot := preload("res://scripts/mission_snapshot.gd")
+const Restore := preload("res://scripts/mission_restore.gd")
+var failures := 0
+
+func _initialize() -> void:
+    call_deferred("_run")
+
+func _expect(condition: bool, message: String) -> void:
+    if not condition:
+        failures += 1
+        push_error(message)
+
+func _run() -> void:
+    var scene: PackedScene = load("res://main.tscn")
+    var runtime = scene.instantiate()
+    root.add_child(runtime)
+    var player = runtime.player
+    player.hp = 1
+    player.lives = 2
+    player.grenades = 1
+    player.arsenal["machinegun"] = {"unlocked": true, "ammo": 17}
+    runtime.enemies[0]["hp"] = 0
+    runtime.pickups[0]["taken"] = true
+    # Exercise live mutable geometry and projectiles, not only player stats.
+    for index in range(runtime._setpieces.size()):
+        var item: Dictionary = runtime._setpieces[index]
+        if item["type"] == "reinforcement_wave":
+            item["_triggered"] = true
+            runtime._spawn_reinforcement_wave(item, index)
+    if not runtime._destructible_setpieces.is_empty():
+        runtime._damage_destructible(0, 100000)
+    if not runtime._collapsing_platforms.is_empty():
+        var bridge: Dictionary = runtime._collapsing_platforms[0]
+        bridge["state"] = "gone"
+        bridge["collision"].disabled = true
+        bridge["body"].visible = false
+    player.global_position.x = runtime._boss_trigger_x + 10.0
+    runtime._spawn_boss_if_needed()
+    runtime._defeat_boss()
+    runtime.projectiles.append({"position": Vector2(700, 500), "velocity": Vector2(760, 0),
+        "damage": 22, "weapon": "pistol", "explosive": false})
+    var stage: String = runtime._stage_id
+    var revision := Snapshot.stage_revision(runtime._stage_manifest)
+    var state := Snapshot.capture(runtime)
+    _expect(not state.is_empty(), "actual stage snapshot must validate")
+    if state.is_empty():
+        runtime.free()
+        quit(1)
+        return
+    var encoded := Snapshot.encode(state, stage, revision)
+    var restored := Snapshot.decode(encoded, stage, revision)
+    _expect(not restored.is_empty(), "valid mission roundtrip")
+    if not restored.is_empty():
+        _expect(restored["player"]["hp"] == 1 and restored["player"]["lives"] == 2, "HP and lives survive roundtrip")
+        _expect(restored["player"]["arsenal"]["machinegun"]["ammo"] == 17, "ammo survives roundtrip")
+        _expect(restored["world"]["enemies"][0]["hp"] == 0, "dead enemy survives roundtrip")
+        _expect(restored["world"]["pickups"][0]["taken"], "taken pickup survives roundtrip")
+        _expect(restored["player"]["position"] == player.global_position, "Vector2 survives roundtrip")
+        _expect(restored["world"]["moving"].size() == runtime._moving_platforms.size(), "moving platform state captured")
+        _expect(restored["world"]["collapsing"].size() == runtime._collapsing_platforms.size(), "collapsing platform state captured")
+    player.hp = 3
+    runtime.enemies[0]["hp"] = 1
+    _expect(state["player"]["hp"] == 1 and state["world"]["enemies"][0]["hp"] == 0, "snapshot does not alias live state")
+    _expect(Snapshot.decode(encoded, stage, "0".repeat(64)).is_empty(), "different map revision rejected")
+    _expect(Snapshot.decode(encoded, "not-a-stage", revision).is_empty(), "different stage rejected")
+    _expect(Snapshot.decode("!bad", stage, revision).is_empty(), "bad base64 rejected")
+    _expect(Snapshot.decode("A".repeat(Snapshot.MAX_ENCODED + 4), stage, revision).is_empty(), "oversized payload rejected")
+    var invalid := state.duplicate(true)
+    invalid["version"] = 999
+    _expect(Snapshot.encode(invalid, stage, revision).is_empty(), "unknown schema rejected")
+    invalid = state.duplicate(true)
+    invalid["player"]["lives"] = 0
+    _expect(Snapshot.encode(invalid, stage, revision).is_empty(), "incoherent terminal state rejected")
+    invalid = state.duplicate(true)
+    invalid["world"]["enemies"].append(invalid["world"]["enemies"][0].duplicate(true))
+    _expect(Snapshot.encode(invalid, stage, revision).is_empty(), "duplicate enemy identity rejected")
+    invalid = state.duplicate(true)
+    invalid["world"]["node"] = runtime
+    _expect(Snapshot.encode(invalid, stage, revision).is_empty(), "engine objects rejected")
+    runtime.free()
+    var fresh = scene.instantiate()
+    root.add_child(fresh)
+    invalid = state.duplicate(true)
+    invalid["world"]["enemies"][0]["id"] = "unrecognized"
+    _expect(not Restore.apply(fresh, invalid), "unknown enemy rejected before scene mutation")
+    _expect(fresh.player.hp == 3 and fresh.enemies[0]["hp"] > 0, "failed preflight leaves fresh scene untouched")
+    _expect(Restore.apply(fresh, restored), "fresh scene restores validated snapshot")
+    var recaptured := Snapshot.capture(fresh)
+    _expect(not recaptured.is_empty(), "restored scene can be captured again")
+    if not recaptured.is_empty():
+        _expect(recaptured["player"] == state["player"], "player state survives scene reconstruction")
+        for key in ["enemies", "pickups", "setpieces", "boss", "boss_defeated", "projectiles", "destructible", "collapsing", "moving"]:
+            _expect(recaptured["world"][key] == state["world"][key], "world state survives: " + key)
+        _expect(fresh.enemy_visuals.size() == fresh.enemies.size(), "reinforcement visuals rebuilt without duplicates")
+        for item in fresh._destructible_setpieces:
+            if item["destroyed"]:
+                _expect(item["collision"].disabled, "destroyed barricade stays non-solid")
+    fresh.free()
+    print("MISSION_SNAPSHOT_SMOKE stage=", stage, " failures=", failures)
+    quit(1 if failures else 0)
