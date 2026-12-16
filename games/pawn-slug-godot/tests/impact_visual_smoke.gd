@@ -1,6 +1,7 @@
 extends SceneTree
 
 const ImpactArt := preload("res://scripts/impact_visual.gd")
+const CombatAudio := preload("res://scripts/combat_audio.gd")
 
 func _initialize() -> void:
     var cases := [
@@ -19,5 +20,34 @@ func _initialize() -> void:
             push_error("Unexpected impact material: " + str(item))
             quit(1)
             return
-    print("OK impact surface mapping")
+    # Build actual production WAV streams without starting the ambient loop.
+    var audio := CombatAudio.new()
+    audio._build_streams()
+    var seen := {}
+    for surface in ["neutral", "metal", "wood", "concrete", "dust", "body"]:
+        var key := CombatAudio.impact_sound_key(surface)
+        var stream = audio._streams.get(key)
+        if not stream is AudioStreamWAV or stream.mix_rate != 44100 or stream.stereo or stream.format != AudioStreamWAV.FORMAT_16_BITS:
+            push_error("Missing or invalid impact sound: " + surface)
+            audio.free()
+            quit(1)
+            return
+        var pcm: PackedByteArray = stream.data
+        var peak := 0
+        for offset in range(0, pcm.size(), 2):
+            peak = maxi(peak, absi(pcm.decode_s16(offset)))
+        var fingerprint := pcm.hex_encode()
+        if pcm.size() < 4000 or pcm.size() > 10600 or peak < 1000 or peak >= 32767 or seen.has(fingerprint):
+            push_error("Silent, clipped, oversized or duplicate impact sound: " + surface)
+            audio.free()
+            quit(1)
+            return
+        seen[fingerprint] = true
+    if CombatAudio.impact_sound_key("unknown") != "impact" or CombatAudio.impact_sound_key("") != "impact":
+        push_error("Unknown material must retain neutral impact sound")
+        audio.free()
+        quit(1)
+        return
+    audio.free()
+    print("OK impact surface mapping and six distinct bounded PCM sounds")
     quit(0)
