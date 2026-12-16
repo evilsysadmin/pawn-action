@@ -23,6 +23,11 @@ func _expect_combat_hud(runtime: Node) -> void:
     _expect(hud._ammo.text == ("∞" if runtime.player.current_ammo() < 0 else str(runtime.player.current_ammo())), "combat HUD reads current weapon ammunition")
     _expect(hud._status.mouse_filter == Control.MOUSE_FILTER_IGNORE and hud._objective_panel.mouse_filter == Control.MOUSE_FILTER_IGNORE, "combat HUD does not intercept input")
     _expect(hud._objective_fill.size.x >= 0.0 and hud._objective_fill.size.x <= 224.0, "combat HUD progress stays bounded")
+    _expect(is_equal_approx(hud._hud_scale(Vector2(1280, 720), Vector2(1920, 1080)), 1.0), "desktop HUD preserves original footprint")
+    _expect(is_equal_approx(hud._hud_scale(Vector2(1600, 720), Vector2(915, 412)), 1.35), "small landscape HUD gets bounded readability boost")
+    _expect(is_equal_approx(hud._hud_scale(Vector2(600, 720), Vector2(300, 360)), 1.0), "narrow layout avoids forced extra overlap")
+    _expect(is_equal_approx(hud._hud_scale(Vector2.ZERO, Vector2.ZERO), 1.0), "invalid resize falls back safely")
+    _expect(hud._objective_fill.size.y == 5.0 and not hud._boss_ticks[0].visible, "normal progress stays visually restrained")
     for icon_name in ["PawnInsignia", "LivesIcon", "GrenadeIcon", "AmmoIcon"]:
         var glyph := hud._status.get_node_or_null(icon_name) as TextureRect
         _expect(glyph != null and glyph.texture != null and glyph.mouse_filter == Control.MOUSE_FILTER_IGNORE, "HUD glyph rendered: " + icon_name)
@@ -64,7 +69,13 @@ func _run() -> void:
         bridge["body"].visible = false
     player.global_position.x = runtime._boss_trigger_x + 10.0
     runtime._spawn_boss_if_needed()
+    var hud = runtime.get_node("HUD")
+    hud._refresh(true)
+    _expect(hud._objective_fill.size.y == 9.0 and hud._boss_ticks[0].visible, "active boss uses distinct armor meter")
+    _expect(is_equal_approx(hud._objective_fill.size.x, 224.0 * float(runtime.boss["hp"]) / float(runtime.boss["max_hp"])), "boss meter reflects actual HP")
     runtime._defeat_boss()
+    hud._refresh(true)
+    _expect(hud._objective_fill.size.y == 5.0 and not hud._boss_ticks[0].visible, "boss meter returns to extraction progress")
     runtime.projectiles.append({"position": Vector2(700, 500), "velocity": Vector2(760, 0),
         "damage": 22, "weapon": "pistol", "explosive": false})
     var stage: String = runtime._stage_id
