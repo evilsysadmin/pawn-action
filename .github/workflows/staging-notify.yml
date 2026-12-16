@@ -1,62 +1,16 @@
-name: Pawn Action · notify protected staging
+name: Signal staging after green main CI
 on:
   workflow_run:
     workflows: ['Pawn Action · Godot / Web CI']
     types: [completed]
     branches: [main]
-
 permissions:
   contents: read
-
 concurrency:
   group: pawn-action-staging-notify-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
-
 jobs:
-  notify:
-    # workflow_run can have privileged secrets even after an untrusted PR.
-    # Never check out source, consume artifacts or dispatch on PR/manual runs.
-    if: >-
-      github.repository == 'evilsysadmin/pawn-action' &&
-      github.ref == 'refs/heads/main' &&
-      github.event.workflow_run.head_repository.full_name == 'evilsysadmin/pawn-action' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      vars.SHADOWOPS_STAGING_AUTO_RELEASE != 'disabled'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - name: Require exact current green source SHA
-        id: source
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          set -euo pipefail
-          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          current="$(gh api repos/evilsysadmin/pawn-action/commits/main --jq .sha)"
-          [[ "$current" =~ ^[a-f0-9]{40}$ ]]
-          if [[ "$current" != "$SOURCE_SHA" ]]; then
-            echo "Superseded CI; newer main owns the next staging request."
-            echo 'eligible=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo 'eligible=true' >> "$GITHUB_OUTPUT"
-          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-      - name: Request existing Infra private release
-        if: steps.source.outputs.eligible == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.SHADOWOPS_INFRA_DISPATCH_TOKEN }}
-          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::Configure SHADOWOPS_INFRA_DISPATCH_TOKEN with Actions write on shadowops-infra only; no cloud credentials."
-            exit 1
-          fi
-          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          gh workflow run pawn-action-private-release.yml \
-            --repo evilsysadmin/shadowops-infra --ref main \
-            -f operation=release -f "source_sha=$SOURCE_SHA"
-          echo "Requested protected staging reconciliation for $SOURCE_SHA (not a deployment receipt)."
+  signal:
+    uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@a38071f9d28698a8c2f577bacad8e7db1d68e8d8
+    secrets:
+      infra_actions_token: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}
