@@ -186,6 +186,41 @@ func configure_stage(start_x: float, checkpoints: Array) -> void:
     _last_safe_position = _checkpoint_position
 
 
+func apply_mission_state(state: Dictionary) -> void:
+    # Called only by preflighted MissionRestore on a fresh scene.
+    _clear_drop_through_exception()
+    _set_crouching(state["crouching"], true)
+    global_position = state["position"]
+    velocity = state["velocity"]
+    _checkpoint_position = state["checkpoint"]
+    _last_safe_position = state["last_safe"]
+    hp = state["hp"]
+    lives = state["lives"]
+    grenades = state["grenades"]
+    arsenal = state["arsenal"].duplicate(true)
+    weapon = state["weapon"]
+    facing = state["facing"]
+    dead = state["dead"]
+    is_game_over = state["game_over"]
+    _death_remaining = state["death_remaining"]
+    fire_cooldown = state["fire_cooldown"]
+    invuln_remaining = state["invuln"]
+    _climbing = state["climbing"]
+    _ladder_active = state["ladder_active"]
+    _active_ladder = state["active_ladder"].duplicate(true)
+    _climb_elapsed = state["climb_elapsed"]
+    _climb_from = state["climb_from"]
+    _climb_target = state["climb_target"]
+    if state["drop_body"] != "":
+        _drop_through_body = get_parent().get_node(NodePath(state["drop_body"])) as PhysicsBody2D
+        add_collision_exception_with(_drop_through_body)
+        _drop_through_remaining = state["drop_remaining"]
+    _art.set_weapon(weapon)
+    _art.set_combat_state(0.0, invuln_remaining, dead, 1.0 - clampf(_death_remaining / DEATH_PAUSE_SECONDS, 0.0, 1.0))
+    _art.set_climb_state(_climbing or _ladder_active, clampf(_climb_elapsed / LEDGE_CLIMB_DURATION, 0.0, 1.0))
+    reset_physics_interpolation()
+
+
 func _physics_process(delta: float) -> void:
     if not visual_ready():
         velocity = Vector2.ZERO

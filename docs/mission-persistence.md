@@ -10,3 +10,7 @@ This slice introduces a pure, versioned capture and codec only. No live save or 
 - Capture at coherent simulation boundaries, with terminal state persisted synchronously before any reload. Rehydration must rebuild visuals/collision from authored data, apply mutable state by validated identity, and restore player last; suppress duplicate events and gameplay during restore.
 - Before enabling: validate full roster and setpiece identities against current stage; rebuild moving/collapsing/destroyed geometry, restore death animation or terminal menu, handle unsafe interrupted traversal, isolate visual probes and account/session transitions, test actual reload including depleted ammo, dead enemies, taken pickups, boss and victory. Distinguish storage unavailable/corrupt/incompatible from no save.
 - Do not silently resume another authenticated user's mission; use tab scope until an approved identity-scoped durable storage contract exists. Do not remove the defeat marker until the new full-state path is tested and promoted.
+
+## Restore expansion
+
+The fresh-scene restoration helper is tested with capture → encode → decode → reconstruct → recapture on the four authored stages. It checks canonical roster and wave identity, authored pickup/setpiece identity, body state and projectile shape before mutating the scene. The helper is deliberately not called by live boot yet; storage lifecycle, terminal UI integration, corruption handling and real Chromium reload remain activation gates. Do not invoke it on an already running mission.
