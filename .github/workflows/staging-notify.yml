@@ -11,6 +11,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   signal:
-    uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@a38071f9d28698a8c2f577bacad8e7db1d68e8d8
+    uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@67178752874ddd180d4f033345a5316afa15407d
     secrets:
       infra_actions_token: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}

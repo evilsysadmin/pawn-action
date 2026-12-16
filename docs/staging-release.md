@@ -9,6 +9,9 @@ review and CI; the exact shared candidate is tracked by Infra #1079.
 
 The approved dispatch credential is passed as `SHADOWOPS_INFRA_ACTIONS_TOKEN`;
 its availability and Actions-write scope on Infra must be confirmed. No new
-cloud credentials. Set `SHADOWOPS_STAGING_AUTO_RELEASE=disabled` to suspend the
-automatic signal. Existing Infra manual release and protected verification
-remain available. Notification success is not a deployment receipt.
+cloud credentials. The automatic signal is off by default. After checking
+the credential and reviewed Infra pin, explicitly set
+`SHADOWOPS_STAGING_AUTO_RELEASE=enabled` to start the pilot. Remove it or
+set it to `disabled` to suspend notifications. Existing Infra manual release
+and protected verification remain available. Notification success is not a
+deployment receipt.
