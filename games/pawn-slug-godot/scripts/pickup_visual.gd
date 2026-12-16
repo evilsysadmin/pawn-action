@@ -21,7 +21,7 @@ static func _case(canvas: Node2D, p: Vector2, size: Vector2, body: Color, trim: 
     _rect(canvas, p, -half.x + 2, -half.y + 2, size.x - 4, 3, trim)
     _rect(canvas, p, -half.x + 2, half.y - 5, size.x - 4, 3, DARK)
     for side in [-1.0, 1.0]:
-        var x := side * (half.x - 4.0)
+        var x: float = float(side) * (half.x - 4.0)
         _rect(canvas, p, x - 1, -half.y + 2, 2, size.y - 4, trim)
         _rect(canvas, p, x - 3, half.y - 8, 6, 4, STEEL)
 

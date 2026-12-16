@@ -114,6 +114,18 @@ func _capture_supply_cases(capture_dir: String) -> void:
     var image := root.get_texture().get_image()
     _expect(image != null and not image.is_empty(), "Rendered supply case evidence available")
     if image != null and not image.is_empty():
+        # A nonempty viewport is not evidence that the actual prop rendered.
+        # Check the center of every case at both gameplay and enlarged scale.
+        for i in range(titles.size()):
+            var cx := 128 + i * 256
+            for cy in [225, 495]:
+                var visible_pixels := 0
+                for yy in range(int(cy) - 8, int(cy) + 9):
+                    for xx in range(cx - 10, cx + 11):
+                        var color := image.get_pixel(xx, yy)
+                        if maxf(color.r, maxf(color.g, color.b)) > 0.25:
+                            visible_pixels += 1
+                _expect(visible_pixels >= 20, "Rendered supply case %s at y=%d" % [titles[i], cy])
         _expect(image.save_png(capture_dir.path_join("native-supply-cases.png")) == OK, "Save supply case gallery")
     scene.free()
 
