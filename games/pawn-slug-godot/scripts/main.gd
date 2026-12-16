@@ -558,7 +558,8 @@ func _on_player_jump_height_reached(_height: float) -> void:
 func _on_player_landed(intensity: float) -> void:
     _notify_parent("player-landed")
     combat_audio.play_land(intensity)
-    _add_camera_kick(Vector2(0.0, 1.0), lerpf(1.0, 4.5, clampf(intensity, 0.0, 1.0)))
+    # Normal traversal must not move the entire viewport. Landing sound
+    # conveys weight; reserve camera kick for actual combat events.
 
 func _on_player_checkpoint_changed(_checkpoint_x: float) -> void:
     _notify_parent("checkpoint")

@@ -148,6 +148,19 @@ async function mouseFireOnTouchDevice() {
 // Read the actual browser compositor pixels, not just the canvas CSS box:
 // a canvas can fill the page while Godot renders internal black bars.
 async function assertRenderedEdges(targetPage, name) {
+  const box = await targetPage.evaluate(() => {
+    const canvas = document.getElementById('canvas');
+    const rect = canvas.getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+      viewportWidth: innerWidth, viewportHeight: innerHeight,
+      bufferWidth: canvas.width, bufferHeight: canvas.height };
+  });
+  if (Math.abs(box.x) > 1 || Math.abs(box.y) > 1 ||
+      Math.abs(box.width - box.viewportWidth) > 1 ||
+      Math.abs(box.height - box.viewportHeight) > 1 ||
+      Math.abs(box.bufferWidth / box.bufferHeight - box.width / box.height) > 0.02) {
+    throw new Error('Canvas does not fill the viewport without distortion: ' + name + ' ' + JSON.stringify(box));
+  }
   const shot = await targetPage.screenshot({path: outputDir + '/' + name + '.png'});
   const edges = await targetPage.evaluate(async (data) => {
     const img = new Image();
@@ -173,7 +186,7 @@ async function assertRenderedEdges(targetPage, name) {
   if (Object.values(edges).some(count => count < 2)) {
     throw new Error('Unrendered viewport edge: ' + name + ' ' + JSON.stringify(edges));
   }
-  return {phase: name, edges};
+  return {phase: name, edges, box};
 }
 
 const results = { schema: 1, viewport, phases: [] };
@@ -206,6 +219,12 @@ try {
     await desktopPage.setViewportSize({width: 1000, height: 800});
     await desktopPage.waitForTimeout(500);
     results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-tall-resize'));
+    await desktopPage.setViewportSize({width: 1920, height: 1080});
+    await desktopPage.waitForTimeout(500);
+    results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-full-hd-resize'));
+    await desktopPage.setViewportSize({width: 2560, height: 1080});
+    await desktopPage.waitForTimeout(500);
+    results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-ultrawide-resize'));
   } finally {
     await desktopContext.close();
   }
@@ -330,15 +349,33 @@ try {
       if (await run.evaluate(() => window.__pawnActionEvents.includes('player-fired'))) {
         throw new Error('Terminal mission resumed via Escape');
       }
-      await run.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
-      await run.waitForFunction(() => window.__pawnActionEvents.includes('mission-defeat-ready'), null, {timeout: 60_000});
+      // Cinematic Game Over automatically returns to the title. Do not
+      // race its timer against navigation: either the defeat scene or the
+      // title may already be active by the time a second reload starts.
+      // First prove that returning to the title preserves the defeated slot.
+      results.phases.push({phase: 'terminal-defeat-restored', actualGodotFixture: true, escapeBlocked: true});
       await run.waitForFunction(() => window.__pawnActionEvents.includes('menu-ready'), null, {timeout: 60_000});
+      const terminalSave = await run.evaluate(k => ({
+        data: sessionStorage.getItem(k),
+        kind: sessionStorage.getItem(k + ':kind'),
+        route: sessionStorage.getItem('pawn-action:route:v1'),
+      }), key);
+      if (!terminalSave.data || terminalSave.kind !== 'defeat' || terminalSave.route !== 'menu') {
+        throw new Error('Defeat not preserved when returning to title: ' + JSON.stringify({kind: terminalSave.kind, route: terminalSave.route, hasData: Boolean(terminalSave.data)}));
+      }
+      results.phases.push({phase: 'terminal-defeat-menu', saved: true});
+      await run.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
+      await run.waitForFunction(() => window.__pawnActionEvents.includes('menu-ready'), null, {timeout: 60_000});
+      if (await run.evaluate(k => window.__pawnActionEvents.includes('ready') || sessionStorage.getItem(k + ':kind') !== 'defeat' || sessionStorage.getItem(k) === null, key)) {
+        throw new Error('Reload of title lost defeat or launched gameplay');
+      }
       await run.screenshot({path: outputDir + '/front-menu-defeat-retry.png'});
       const readyCount = await run.evaluate(() => window.__pawnActionEvents.filter(e => e === 'ready').length);
       const restoredCount = await run.evaluate(() => window.__pawnActionEvents.filter(e => e === 'mission-restored').length);
+      await run.locator('canvas').focus();
       await run.keyboard.press('Enter');
       await run.waitForFunction(n => window.__pawnActionEvents.filter(e => e === 'ready').length > n, readyCount, {timeout: 60_000});
-      if (await run.evaluate(n => window.__pawnActionEvents.filter(e => e === 'mission-restored').length !== n, restoredCount)) {
+      if (await run.evaluate(({n, key}) => window.__pawnActionEvents.filter(e => e === 'mission-restored').length !== n || sessionStorage.getItem(key + ':kind') === 'defeat', {n: restoredCount, key})) {
         throw new Error('Explicit menu retry retained defeated mission');
       }
       results.phases.push({phase: 'terminal-defeat-reload', actualGodotFixture: true, secondReload: true, escapeBlocked: true, explicitRetry: true});
@@ -355,6 +392,7 @@ try {
   console.log(JSON.stringify(results));
 } catch (error) {
   results.error = String(error);
+  results.stack = error?.stack || "";
   console.error(results.error);
   await page.screenshot({ path: outputDir + '/mobile-failure.png' }).catch(() => {});
   process.exitCode = 1;
