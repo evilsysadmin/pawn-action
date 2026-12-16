@@ -412,7 +412,10 @@ func _process(delta: float) -> void:
         _mission_session.save_now()
 
     if player.is_game_over and player._death_remaining <= 0.0:
-        _show_mission_gate("GAME OVER · MISIÓN FALLIDA", "Matthias no tiene vidas disponibles.", "Reintentar misión")
+        if not _mission_gate_shown:
+            _mission_session.save_now()
+            _show_mission_gate("GAME OVER · MISIÓN FALLIDA", "Matthias no tiene vidas disponibles.", "Reintentar misión")
+            _notify_parent("mission-defeat-ready")
         return
     if mission_complete:
         _show_mission_gate("OPERACIÓN COMPLETA", "Misión completada. Tu victoria queda registrada en esta partida.", "Nueva partida")

@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 
 const requireFromE2e = createRequire(new URL('../e2e/package.json', import.meta.url));
 const { chromium } = requireFromE2e('playwright');
@@ -308,6 +308,42 @@ try {
     await run.waitForFunction(() => window.__pawnActionEvents.includes('ready'), null, {timeout: 60_000});
     if (await run.evaluate(() => window.__pawnActionEvents.includes('mission-save-invalid'))) throw new Error('Explicit reset did not recover');
     results.phases.push({phase: 'active-mission-reload', savedBytes: stored, grenadeRefund: false, corruptPreserved: true, explicitReset: true});
+
+    // CI fixture comes from the real Godot final-life damage path above.
+    // No special gameplay hooks or fake state in the shipped Web bridge.
+    const fixturePath = process.env.PAWN_ACTION_DEFEAT_FIXTURE;
+    if (fixturePath) {
+      const fixture = (await readFile(fixturePath, 'utf8')).trim();
+      if (!fixture) throw new Error('Empty terminal defeat fixture');
+      await run.addInitScript(({key, fixture}) => {
+        if (sessionStorage.getItem('pawn-test-defeat') === '1') {
+          sessionStorage.removeItem('pawn-test-defeat');
+          sessionStorage.setItem(key, fixture);
+        }
+      }, {key, fixture});
+      await run.evaluate(() => sessionStorage.setItem('pawn-test-defeat', '1'));
+      await run.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
+      await run.waitForFunction(() => window.__pawnActionEvents.includes('mission-defeat-ready'), null, {timeout: 60_000});
+      await run.screenshot({path: outputDir + '/desktop-defeat-restored.png'});
+      await run.keyboard.press('Escape');
+      await run.keyboard.press('z', {delay: 100});
+      if (await run.evaluate(() => window.__pawnActionEvents.includes('player-fired'))) {
+        throw new Error('Terminal mission resumed via Escape');
+      }
+      await run.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
+      await run.waitForFunction(() => window.__pawnActionEvents.includes('mission-defeat-ready'), null, {timeout: 60_000});
+      await Promise.all([
+        run.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 45_000}),
+        run.keyboard.press('Enter'),
+      ]);
+      await run.waitForFunction(() => window.__pawnActionEvents.includes('ready'), null, {timeout: 60_000});
+      if (await run.evaluate(() => window.__pawnActionEvents.includes('mission-restored') || window.__pawnActionEvents.includes('mission-defeat-ready'))) {
+        throw new Error('Explicit retry retained defeated mission');
+      }
+      results.phases.push({phase: 'terminal-defeat-reload', actualGodotFixture: true, secondReload: true, escapeBlocked: true, explicitRetry: true});
+    } else if (process.env.CI) {
+      throw new Error('Missing CI terminal defeat fixture');
+    }
   } finally {
     await persistenceContext.close();
   }

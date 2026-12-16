@@ -98,5 +98,28 @@ func _run() -> void:
             if item["destroyed"]:
                 _expect(item["collision"].disabled, "destroyed barricade stays non-solid")
     fresh.free()
+    # Real final-life damage, not a manually fabricated defeat marker.
+    var terminal = scene.instantiate()
+    root.add_child(terminal)
+    terminal.player.lives = 1
+    terminal.player.invuln_remaining = 0.0
+    _expect(terminal.player.take_damage(terminal.player.MAX_HP), "final damage accepted")
+    _expect(terminal.player.dead and terminal.player.is_game_over and terminal.player.lives == 0, "last life enters terminal defeat")
+    var defeat := Snapshot.capture(terminal)
+    var defeat_encoded := Snapshot.encode(defeat, stage, revision)
+    _expect(not defeat_encoded.is_empty(), "terminal defeat encodes synchronously")
+    terminal.free()
+    var defeated_scene = scene.instantiate()
+    root.add_child(defeated_scene)
+    _expect(Restore.apply(defeated_scene, Snapshot.decode(defeat_encoded, stage, revision)), "terminal snapshot reconstructs")
+    _expect(defeated_scene.player.is_game_over and defeated_scene.player.hp == 0 and defeated_scene.player.lives == 0, "terminal defeat not resurrected")
+    defeated_scene.free()
+    var fixture_path := OS.get_environment("PAWN_ACTION_DEFEAT_FIXTURE")
+    if stage == "industrial_front_v1" and not fixture_path.is_empty() and not defeat_encoded.is_empty():
+        var fixture := FileAccess.open(fixture_path, FileAccess.WRITE)
+        _expect(fixture != null, "terminal browser fixture writable")
+        if fixture != null:
+            fixture.store_string(defeat_encoded)
+            fixture.close()
     print("MISSION_SNAPSHOT_SMOKE stage=", stage, " failures=", failures)
     quit(1 if failures else 0)
