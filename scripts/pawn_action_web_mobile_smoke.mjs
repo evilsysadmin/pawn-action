@@ -249,6 +249,44 @@ try {
   }
   results.phases.push({ phase: 'portrait', ...portrait });
 
+  // Same-tab reload preserves defeat; only explicit retry clears it. Use a
+  // fresh desktop context so the mobile input test remains a live mission.
+  const defeatContext = await browser.newContext({ viewport: {width: 1280, height: 720} });
+  await enforceProtectedPolicy(defeatContext);
+  try {
+    const defeatPage = await defeatContext.newPage();
+    defeatPage.on('pageerror', error => pageErrors.push(String(error)));
+    await defeatPage.addInitScript(() => {
+      window.__pawnActionEvents = [];
+      window.addEventListener('message', event => {
+        if (event.data?.source === 'pawn-slug-godot') window.__pawnActionEvents.push(event.data.type);
+      });
+    });
+    await defeatPage.goto(indexUrl, {waitUntil: 'domcontentloaded', timeout: 45_000});
+    await defeatPage.waitForSelector('canvas.is-ready', {timeout: 60_000});
+    const saved = await defeatPage.evaluate(() => {
+      const bridge = window.pawnActionBridge;
+      return bridge.saveDefeat('industrial_front_v1') && bridge.loadDefeat('industrial_front_v1') &&
+        !bridge.loadDefeat('harbor_raid_v1');
+    });
+    if (!saved) throw new Error('Defeat storage failed or crossed stage boundary');
+    await defeatPage.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
+    await defeatPage.waitForFunction(() => window.__pawnActionEvents.includes('gameover-restored'), null, {timeout: 60_000});
+    await defeatPage.screenshot({path: outputDir + '/desktop-defeat-restored.png'});
+    await defeatPage.waitForTimeout(250);
+    await Promise.all([
+      defeatPage.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 45_000}),
+      defeatPage.keyboard.press('Enter'),
+    ]);
+    await defeatPage.waitForSelector('canvas.is-ready', {timeout: 60_000});
+    const retried = await defeatPage.evaluate(() => !window.pawnActionBridge.loadDefeat('industrial_front_v1') &&
+      !window.__pawnActionEvents.includes('gameover-restored'));
+    if (!retried) throw new Error('Explicit retry did not clear defeat');
+    results.phases.push({phase: 'defeat-reload-retry', saved, retried});
+  } finally {
+    await defeatContext.close();
+  }
+
   if (pageErrors.length > 0) {
     throw new Error('Mobile JS errors: ' + JSON.stringify(pageErrors));
   }

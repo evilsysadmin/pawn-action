@@ -273,7 +273,30 @@
       };
       // Fixed browser functions called via Godot JavaScriptBridge.get_interface.
       // No string evaluation, including during orientation polling or ready.
+      // The defeat marker belongs to this tab and mission only. It survives
+      // a reload or a compatible release update, not a different stage/tab.
+      const defeatKey = stage => 'pawn-action:defeat:v1:' + stage;
+      const validStage = stage => ['industrial_front_v1', 'harbor_raid_v1',
+        'alpine_fortress_v1', 'jungle_relay_v1'].includes(stage);
+      const loadDefeat = stage => {
+        if (!validStage(stage)) return false;
+        try { return sessionStorage.getItem(defeatKey(stage)) === 'defeated'; }
+        catch (_) { return false; }
+      };
+      const saveDefeat = stage => {
+        if (!validStage(stage)) return false;
+        try { sessionStorage.setItem(defeatKey(stage), 'defeated'); return true; }
+        catch (_) { return false; }
+      };
+      const retryDefeat = stage => {
+        if (!validStage(stage)) return false;
+        try { sessionStorage.removeItem(defeatKey(stage)); }
+        catch (_) { return false; }
+        window.location.reload();
+        return true;
+      };
       window.pawnActionBridge = Object.freeze({
+        loadDefeat, saveDefeat, retryDefeat,
         isTouchDevice,
         portraitBlocked: () => Boolean(window.__pawnSlugPortraitBlocked()),
         prefersReducedMotion: () => Boolean(

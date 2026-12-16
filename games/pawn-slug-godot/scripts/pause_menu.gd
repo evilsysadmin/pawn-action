@@ -1,6 +1,10 @@
 extends CanvasLayer
 
 signal exit_requested
+signal retry_requested
+
+var _terminal_defeat := false
+var _defeat_status: Label
 
 const SETTINGS_PATH := "user://pawn_slug_settings.cfg"
 const DEFAULT_VOLUME := 0.85
@@ -50,6 +54,8 @@ func _is_pause_event(event: InputEvent) -> bool:
     )
 
 func toggle_pause() -> void:
+    if _terminal_defeat:
+        return
     if _overlay.visible:
         _resume_game()
     else:
@@ -133,6 +139,27 @@ func _render_main() -> void:
     _content.add_child(_make_button("Controles", _render_controls))
     _content.add_child(_make_button("Salir del juego", _request_exit, true))
     resume.grab_focus()
+
+func show_defeat(saved: bool) -> void:
+    _terminal_defeat = true
+    _overlay.visible = true
+    _clear_content()
+    _content.add_child(_section_title("GAME OVER · MISIÓN FALLIDA"))
+    _defeat_status = Label.new()
+    _defeat_status.text = "Sin vidas disponibles. Reintenta la misión para comenzar de nuevo."
+    if OS.has_feature("web") and not saved:
+        _defeat_status.text += "\nEl navegador no ha permitido guardar la derrota."
+    _defeat_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    _content.add_child(_defeat_status)
+    var retry := _make_button("Reintentar misión", func(): retry_requested.emit())
+    _content.add_child(retry)
+    _content.add_child(_make_button("Salir del juego", _request_exit, true))
+    retry.grab_focus()
+    get_tree().paused = true
+
+func show_retry_error() -> void:
+    if _defeat_status != null:
+        _defeat_status.text = "No se pudo borrar el estado de derrota. Comprueba el almacenamiento del navegador."
 
 func _render_options() -> void:
     _clear_content()

@@ -511,6 +511,18 @@ func _begin_death() -> void:
         is_game_over = true
         game_over.emit()
 
+func restore_defeat() -> void:
+    # Restore terminal state without charging another life or replaying a
+    # death event. Live mission snapshots are a separate contract.
+    hp = 0
+    lives = 0
+    dead = true
+    is_game_over = true
+    _death_remaining = 0.0
+    velocity = Vector2.ZERO
+    if _art != null:
+        _art.set_combat_state(0.0, 0.0, true, 1.0)
+
 func _update_dead_state(delta: float) -> void:
     fire_cooldown = maxf(0.0, fire_cooldown - delta)
     if not is_on_floor():

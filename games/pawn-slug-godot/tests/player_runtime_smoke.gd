@@ -291,6 +291,16 @@ func _run() -> void:
     _expect(absf(safe_respawn.y - 75.0) <= 0.1, "respawn se apoya sobre la cara superior real de la plataforma")
     _expect(player.respawn_position_is_clear_probe(safe_respawn), "respawn final queda libre de geometría")
 
+    var defeated_player = _make_player(world, Vector2(260.0, 137.0))
+    var repeated_death_events: Array[int] = []
+    defeated_player.died.connect(func(remaining: int): repeated_death_events.append(remaining))
+    defeated_player.restore_defeat()
+    _expect(defeated_player.hp == 0 and defeated_player.lives == 0 and
+        defeated_player.dead and defeated_player.is_game_over,
+        "restored defeat remains terminal with zero lives")
+    _expect(repeated_death_events.is_empty(), "restoring defeat does not charge another death")
+    defeated_player.free()
+
     # Stage geometry probe: optional canopy/catwalk platforms may be crossed
     # from below while still supporting Matthias/enemies from above.
     var geometry_probe = MainRuntime.new()

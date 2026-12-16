@@ -177,6 +177,9 @@ var extraction_visual
 var environment_visual
 var _parallax_root: Node2D
 var _startup_ready_sent := false
+var _defeat_restored := false
+var _defeat_saved := false
+var _defeat_menu_shown := false
 var _camera_kick := Vector2.ZERO
 var _reduced_motion := false
 var _hostile_fire_gap_remaining := 0.0
@@ -225,6 +228,8 @@ func _ready() -> void:
     player.connect("checkpoint_changed", Callable(self, "_on_player_checkpoint_changed"))
     _apply_visual_capture_probe()
     pause_menu.connect("exit_requested", Callable(self, "_on_pause_exit_requested"))
+    pause_menu.connect("retry_requested", Callable(self, "_retry_defeated_mission"))
+    _restore_defeat()
     touch_controls.connect("pause_requested", Callable(pause_menu, "toggle_pause"))
     touch_controls.connect("weapon_cycle_requested", Callable(self, "_on_touch_weapon_cycle_requested"))
     _sync_hud()
@@ -394,6 +399,15 @@ func _process(delta: float) -> void:
             return
         _startup_ready_sent = true
         _notify_parent("ready")
+        if _defeat_restored:
+            _notify_parent("gameover-restored")
+
+    if player.is_game_over and (_defeat_restored or player._death_remaining <= 0.0):
+        if not _defeat_menu_shown:
+            _defeat_menu_shown = true
+            touch_controls.release_all()
+            pause_menu.show_defeat(_defeat_saved)
+        return
 
     if touch_controls != null and touch_controls.orientation_blocked():
         enemy_projectiles.clear()
@@ -539,7 +553,33 @@ func _on_player_game_over() -> void:
     enemy_projectiles.clear()
     thrown_grenades.clear()
     _sync_hud()
+    # Synchronous Web storage: a reload immediately after the final hit
+    # must not erase the defeat while waiting for an asynchronous disk flush.
+    if OS.has_feature("web"):
+        var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+        _defeat_saved = bridge != null and bool(bridge.saveDefeat(_stage_id))
     _notify_parent("gameover")
+
+func _restore_defeat() -> void:
+    if not OS.has_feature("web"):
+        return
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    if bridge == null or not bool(bridge.loadDefeat(_stage_id)):
+        return
+    _defeat_restored = true
+    _defeat_saved = true
+    player.restore_defeat()
+
+func _retry_defeated_mission() -> void:
+    if not player.is_game_over:
+        return
+    if OS.has_feature("web"):
+        var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+        if bridge == null or not bool(bridge.retryDefeat(_stage_id)):
+            pause_menu.show_retry_error()
+        return
+    get_tree().paused = false
+    get_tree().call_deferred("reload_current_scene")
 
 func _sync_hud() -> void:
     if status_bar == null:
