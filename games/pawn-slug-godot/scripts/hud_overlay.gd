@@ -1,109 +1,128 @@
 extends CanvasLayer
 
 const WEAPON_LABELS := {
-    "pistol": "PST",
-    "machinegun": "MG",
-    "shotgun": "SG",
-    "panzerfaust": "PZF",
+    "pistol": "PISTOLA",
+    "machinegun": "AMETRALLADORA",
+    "shotgun": "ESCOPETA",
+    "panzerfaust": "PANZERFAUST",
 }
 const EXTRACTION_X := 5050.0
+const HEALTH_PIPS := 3
+const MARGIN := 20.0
+const STATUS_SIZE := Vector2(304.0, 100.0)
+const OBJECTIVE_SIZE := Vector2(250.0, 72.0)
+const GOLD := Color("d7b478")
+const MUTED := Color("a4adae")
+const INK := Color("f5eddb")
+const TRACK := Color("343d40")
 
 var _root: Node
 var _player: CharacterBody2D
-var _primary: Label
-var _secondary: Label
-var _objective_panel: ColorRect
+var _status: Panel
+var _objective_panel: Panel
+var _health_value: Label
+var _health_segments: Array[ColorRect] = []
+var _lives: Label
+var _grenades: Label
+var _weapon: Label
+var _ammo: Label
+var _objective_title: Label
 var _objective: Label
-var _movement_hint_panel: ColorRect
-var _movement_hint: Label
+var _objective_fill: ColorRect
 var _last_signature := ""
 
 func _ready() -> void:
     _root = get_parent()
     _player = _root.get_node_or_null("Player") as CharacterBody2D
-    _upgrade_existing_panel()
-    _build_labels()
+    # Keep the legacy bar node alive: main.gd still synchronizes its width.
+    # It is no longer visible; the new HUD reads the same authoritative player.
+    for node_name in ["Panel", "StatusBar"]:
+        var legacy := get_node_or_null(node_name) as Control
+        if legacy != null:
+            legacy.hide()
+    _build_status()
+    _build_objective()
+    get_viewport().size_changed.connect(_layout)
+    _layout()
     _refresh(true)
 
 func _process(_delta: float) -> void:
     _refresh(false)
 
-func _upgrade_existing_panel() -> void:
-    var panel := get_node_or_null("Panel") as ColorRect
-    if panel != null:
-        panel.offset_right = 386.0
-        panel.offset_bottom = 112.0
-        panel.color = Color(0.02, 0.025, 0.03, 0.80)
+func _panel(node_name: String, dimensions: Vector2) -> Panel:
+    var panel := Panel.new()
+    panel.name = node_name
+    panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    panel.size = dimensions
+    var style := StyleBoxFlat.new()
+    style.bg_color = Color(0.055, 0.075, 0.08, 0.92)
+    style.border_color = Color(0.50, 0.53, 0.50, 0.42)
+    style.set_border_width_all(1)
+    style.set_corner_radius_all(7)
+    style.shadow_color = Color(0, 0, 0, 0.32)
+    style.shadow_size = 3
+    panel.add_theme_stylebox_override("panel", style)
+    add_child(panel)
+    return panel
 
-func _build_labels() -> void:
-    _primary = Label.new()
-    _primary.name = "PrimaryStatus"
-    _primary.position = Vector2(42.0, 56.0)
-    _primary.size = Vector2(330.0, 24.0)
-    _primary.add_theme_font_size_override("font_size", 15)
-    _primary.add_theme_color_override("font_color", Color("e7d3a1"))
-    add_child(_primary)
+func _label(parent: Control, node_name: String, value: String, rect: Rect2,
+        font_size: int, color: Color, alignment: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+    var label := Label.new()
+    label.name = node_name
+    label.text = value
+    label.position = rect.position
+    label.size = rect.size
+    label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    label.horizontal_alignment = alignment
+    label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    label.add_theme_font_size_override("font_size", font_size)
+    label.add_theme_color_override("font_color", color)
+    parent.add_child(label)
+    return label
 
-    _secondary = Label.new()
-    _secondary.name = "SecondaryStatus"
-    _secondary.position = Vector2(42.0, 79.0)
-    _secondary.size = Vector2(330.0, 22.0)
-    _secondary.add_theme_font_size_override("font_size", 13)
-    _secondary.add_theme_color_override("font_color", Color("aeb7bc"))
-    add_child(_secondary)
+func _rect(parent: Control, node_name: String, rect: Rect2, color: Color) -> ColorRect:
+    var shape := ColorRect.new()
+    shape.name = node_name
+    shape.position = rect.position
+    shape.size = rect.size
+    shape.color = color
+    shape.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    parent.add_child(shape)
+    return shape
 
-    _objective_panel = ColorRect.new()
-    _objective_panel.name = "ObjectivePanel"
-    _objective_panel.anchor_left = 1.0
-    _objective_panel.anchor_right = 1.0
-    _objective_panel.offset_left = -386.0
-    _objective_panel.offset_top = 24.0
-    _objective_panel.offset_right = -28.0
-    _objective_panel.offset_bottom = 78.0
-    _objective_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    _objective_panel.color = Color(0.02, 0.025, 0.03, 0.72)
-    add_child(_objective_panel)
+func _build_status() -> void:
+    _status = _panel("CombatStatus", STATUS_SIZE)
+    _rect(_status, "Accent", Rect2(1, 10, 3, 80), GOLD)
+    _label(_status, "Callsign", "MATTHIAS", Rect2(14, 7, 126, 20), 16, GOLD)
+    _label(_status, "HealthCaption", "SALUD", Rect2(165, 8, 56, 18), 11, MUTED)
+    _health_value = _label(_status, "HealthValue", "", Rect2(224, 6, 65, 20), 15, INK, HORIZONTAL_ALIGNMENT_RIGHT)
+    for i in range(HEALTH_PIPS):
+        _health_segments.append(_rect(_status, "HealthPip%d" % i, Rect2(14 + i * 93, 30, 89, 8), TRACK))
+    _rect(_status, "Divider", Rect2(14, 47, 276, 1), Color(0.64, 0.69, 0.68, 0.20))
+    _label(_status, "LivesCaption", "VIDAS", Rect2(14, 53, 54, 15), 11, MUTED)
+    _lives = _label(_status, "LivesValue", "", Rect2(14, 68, 54, 24), 22, INK)
+    _label(_status, "GrenadesCaption", "GRANADAS", Rect2(74, 53, 77, 15), 11, MUTED)
+    _grenades = _label(_status, "GrenadesValue", "", Rect2(74, 68, 70, 24), 22, INK)
+    _rect(_status, "AmmoDivider", Rect2(151, 54, 1, 36), Color(0.64, 0.69, 0.68, 0.20))
+    _weapon = _label(_status, "WeaponCaption", "", Rect2(162, 53, 127, 15), 11, GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
+    _ammo = _label(_status, "AmmoValue", "", Rect2(162, 68, 127, 24), 22, INK, HORIZONTAL_ALIGNMENT_RIGHT)
 
-    _objective = Label.new()
-    _objective.name = "Objective"
-    _objective.anchor_right = 1.0
-    _objective.anchor_bottom = 1.0
-    _objective.offset_left = 14.0
-    _objective.offset_top = 8.0
-    _objective.offset_right = -14.0
-    _objective.offset_bottom = -8.0
-    _objective.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    _objective.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-    _objective.add_theme_font_size_override("font_size", 14)
-    _objective.add_theme_color_override("font_color", Color("d5c69d"))
-    _objective_panel.add_child(_objective)
+func _build_objective() -> void:
+    _objective_panel = _panel("ObjectivePanel", OBJECTIVE_SIZE)
+    _objective_title = _label(_objective_panel, "ObjectiveCaption", "OPERACIÓN", Rect2(13, 7, 224, 18), 11, MUTED)
+    _objective = _label(_objective_panel, "Objective", "", Rect2(13, 24, 224, 25), 16, INK)
+    _rect(_objective_panel, "ProgressTrack", Rect2(13, 56, 224, 5), TRACK)
+    _objective_fill = _rect(_objective_panel, "ProgressFill", Rect2(13, 56, 0, 5), GOLD)
 
-    _movement_hint_panel = ColorRect.new()
-    _movement_hint_panel.name = "MovementHintPanel"
-    _movement_hint_panel.anchor_left = 0.5
-    _movement_hint_panel.anchor_right = 0.5
-    _movement_hint_panel.offset_left = -190.0
-    _movement_hint_panel.offset_top = 88.0
-    _movement_hint_panel.offset_right = 190.0
-    _movement_hint_panel.offset_bottom = 124.0
-    _movement_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    _movement_hint_panel.color = Color(0.02, 0.025, 0.03, 0.70)
-    _movement_hint_panel.visible = false
-    add_child(_movement_hint_panel)
-
-    _movement_hint = Label.new()
-    _movement_hint.name = "MovementHint"
-    _movement_hint.anchor_right = 1.0
-    _movement_hint.anchor_bottom = 1.0
-    _movement_hint.offset_left = 12.0
-    _movement_hint.offset_top = 5.0
-    _movement_hint.offset_right = -12.0
-    _movement_hint.offset_bottom = -5.0
-    _movement_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    _movement_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-    _movement_hint.add_theme_font_size_override("font_size", 13)
-    _movement_hint.add_theme_color_override("font_color", Color("d8cda9"))
-    _movement_hint_panel.add_child(_movement_hint)
+func _layout() -> void:
+    var width := get_viewport().get_visible_rect().size.x
+    _status.position = Vector2(MARGIN, MARGIN)
+    # Landscape uses the opposite corner; a constrained view stacks the cards.
+    var fits := width >= STATUS_SIZE.x + OBJECTIVE_SIZE.x + 3.0 * MARGIN
+    _objective_panel.position = Vector2(
+        maxf(MARGIN, width - MARGIN - OBJECTIVE_SIZE.x) if fits else MARGIN,
+        MARGIN if fits else MARGIN + STATUS_SIZE.y + 8.0
+    )
 
 func _refresh(force: bool) -> void:
     if _player == null or not is_instance_valid(_player):
@@ -114,11 +133,8 @@ func _refresh(force: bool) -> void:
     var grenades := int(_player.get("grenades"))
     var weapon := String(_player.get("weapon"))
     var ammo := int(_player.call("current_ammo")) if _player.has_method("current_ammo") else -1
-    var checkpoint := float(_player.call("current_checkpoint_x")) if _player.has_method("current_checkpoint_x") else 110.0
-    var movement_hint := ""
-    if _root.has_method("contextual_movement_hint"):
-        movement_hint = String(_root.call("contextual_movement_hint", _player.global_position.x))
     var progress := clampf(_player.global_position.x / EXTRACTION_X, 0.0, 1.0)
+    var percent := int(round(progress * 100.0))
     var boss_spawned := bool(_root.get("boss_spawned"))
     var boss_defeated := bool(_root.get("boss_defeated"))
     var mission_complete := bool(_root.get("mission_complete"))
@@ -129,43 +145,41 @@ func _refresh(force: bool) -> void:
         boss_hp = int(boss_data.get("hp", -1))
         boss_max_hp = int(boss_data.get("max_hp", -1))
 
-    var signature := ("%d:%d:%d:%s:%d:%d:%d:%d:%d:%d" % [
-        hp,
-        lives,
-        grenades,
-        weapon,
-        ammo,
-        int(checkpoint),
-        int(round(progress * 100.0)),
-        1 if boss_spawned else 0,
-        1 if boss_defeated else 0,
-        boss_hp,
-    ]) + ":" + movement_hint
+    var signature := str([hp, lives, grenades, weapon, ammo, percent,
+        boss_spawned, boss_defeated, mission_complete, boss_hp, boss_max_hp])
     if not force and signature == _last_signature:
         return
     _last_signature = signature
 
-    var ammo_text := "∞" if ammo < 0 else str(ammo)
-    _primary.text = "HP %d/3   ·   VIDAS %d   ·   GR %d" % [hp, lives, grenades]
-    _secondary.text = "%s %s   ·   CP %d   ·   %d%%" % [
-        String(WEAPON_LABELS.get(weapon, weapon.to_upper())),
-        ammo_text,
-        int(checkpoint),
-        int(round(progress * 100.0)),
-    ]
+    var health_color := Color("e77761") if hp <= 1 else (GOLD if hp == 2 else Color("8ec69a"))
+    _health_value.text = "%d / %d" % [hp, HEALTH_PIPS]
+    _health_value.add_theme_color_override("font_color", health_color)
+    for i in range(_health_segments.size()):
+        _health_segments[i].color = health_color if i < hp else TRACK
+    _lives.text = str(lives)
+    _grenades.text = str(grenades)
+    _grenades.add_theme_color_override("font_color", MUTED if grenades <= 0 else INK)
+    _weapon.text = String(WEAPON_LABELS.get(weapon, weapon.to_upper()))
+    _ammo.text = "∞" if ammo < 0 else str(ammo)
+    _ammo.add_theme_color_override("font_color", Color("e77761") if ammo == 0 else INK)
 
-    _movement_hint.text = movement_hint
-    _movement_hint_panel.visible = not movement_hint.is_empty() and not mission_complete
-
+    var objective_color := GOLD
+    var objective_ratio := float(percent) / 100.0
+    _objective_title.text = "OPERACIÓN"
     if mission_complete:
-        _objective.text = "OPERACIÓN COMPLETA"
-        _objective.add_theme_color_override("font_color", Color("f0d57b"))
+        _objective.text = "MISIÓN COMPLETA"
+        objective_color = Color("8ec69a")
+        objective_ratio = 1.0
     elif boss_defeated:
         _objective.text = "EXTRACCIÓN  →"
-        _objective.add_theme_color_override("font_color", Color("75d997"))
+        objective_color = Color("8ec69a")
     elif boss_spawned and boss_hp >= 0:
-        _objective.text = "PANZER ROOK   %d / %d" % [boss_hp, boss_max_hp]
-        _objective.add_theme_color_override("font_color", Color("e47a62"))
+        _objective_title.text = "PANZER ROOK"
+        _objective.text = "%d / %d" % [boss_hp, boss_max_hp]
+        objective_color = Color("e77761")
+        objective_ratio = clampf(float(boss_hp) / float(maxi(1, boss_max_hp)), 0.0, 1.0)
     else:
-        _objective.text = "AVANZA   ·   %d%%" % int(round(progress * 100.0))
-        _objective.add_theme_color_override("font_color", Color("d5c69d"))
+        _objective.text = "AVANCE  ·  %d%%" % percent
+    _objective.add_theme_color_override("font_color", objective_color)
+    _objective_fill.color = objective_color
+    _objective_fill.size.x = 224.0 * objective_ratio
