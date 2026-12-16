@@ -185,10 +185,11 @@
     </div>
   </div>
   <div id="release-notice" hidden>
-    <span role="status">Nueva versión disponible. Actualizar reinicia la partida.</span>
+    <span role="status">Nueva versión disponible. Actualizar conserva el guardado si es compatible.</span>
     <button id="release-update" type="button">Actualizar</button>
     <button id="release-later" type="button">Más tarde</button>
   </div>
+  <div id="mission-save-status" role="status" hidden style="position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:20;background:#27221c;color:#f2d5a5;padding:6px 12px;font:13px sans-serif;max-width:85vw;text-align:center;pointer-events:none"></div>
   <div id="rotate-notice" role="status" aria-live="polite">
     <strong>GIRA EL MÓVIL</strong>
     <span>Pawn Action se juega en horizontal.</span>
@@ -240,7 +241,12 @@
         document.addEventListener("visibilitychange", checkRelease);
       }
       document.getElementById("release-update").addEventListener("click", () => {
-        if (availableRelease && !releaseNotice.hidden) window.location.reload();
+        if (!availableRelease || releaseNotice.hidden) return;
+        if (missionCallback && !flushMission()) {
+          missionStatus("failed");
+          return;
+        }
+        window.location.reload();
       });
       document.getElementById("release-later").addEventListener("click", () => {
         dismissedRelease = availableRelease;
@@ -273,7 +279,68 @@
       };
       // Fixed browser functions called via Godot JavaScriptBridge.get_interface.
       // No string evaluation, including during orientation polling or ready.
+      // Same-tab reload contract. A new navigation (including a login
+      // exchange or cloned tab) starts fresh; no account data crosses login.
+      const missionKey = stage => 'pawn-action:mission:v1:' + stage;
+      const validStage = stage => ['industrial_front_v1', 'harbor_raid_v1',
+        'alpine_fortress_v1', 'jungle_relay_v1'].includes(stage);
+      const missionEnabled = () => !(typeof window.__pawnSlugVisualProbeX === 'number' ||
+        typeof window.__pawnSlugVisualProbeCalmRadius === 'number' ||
+        Boolean(window.__pawnSlugVisualProbeWeapon));
+      const isReload = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+      let missionCallback = null;
+      let missionResetting = false;
+      let lastMissionWriteOk = false;
+      const missionStatus = status => {
+        const node = document.getElementById('mission-save-status');
+        node.hidden = status === 'saved';
+        node.textContent = status === 'blocked'
+          ? 'Guardado no disponible en este navegador.'
+          : 'No se ha podido guardar la partida. No actualices todavía.';
+      };
+      const loadMission = stage => {
+        if (!validStage(stage) || !missionEnabled()) return 'blocked';
+        try {
+          if (!isReload) {
+            sessionStorage.removeItem(missionKey(stage));
+            return 'missing';
+          }
+          const data = sessionStorage.getItem(missionKey(stage));
+          return data === null ? 'missing' : 'saved:' + data;
+        } catch (_) { return 'blocked'; }
+      };
+      const saveMission = (stage, data) => {
+        lastMissionWriteOk = false;
+        if (missionResetting || !validStage(stage) || !missionEnabled() ||
+            typeof data !== 'string' || !data.length || data.length > 524288) return false;
+        try {
+          sessionStorage.setItem(missionKey(stage), data);
+          lastMissionWriteOk = true;
+        } catch (_) {}
+        return lastMissionWriteOk;
+      };
+      const flushMission = () => {
+        if (missionResetting || !missionCallback) return false;
+        lastMissionWriteOk = false;
+        try { missionCallback(); } catch (_) {}
+        return lastMissionWriteOk;
+      };
+      const resetMission = stage => {
+        if (!validStage(stage)) return false;
+        missionResetting = true;
+        try { sessionStorage.removeItem(missionKey(stage)); }
+        catch (_) { missionResetting = false; return false; }
+        window.location.reload();
+        return true;
+      };
+      window.addEventListener('pagehide', flushMission);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) flushMission();
+      });
       window.pawnActionBridge = Object.freeze({
+        missionEnabled, loadMission, saveMission, resetMission, missionStatus,
+        setMissionSaveCallback: callback => { missionCallback = callback; },
+
         isTouchDevice,
         portraitBlocked: () => Boolean(window.__pawnSlugPortraitBlocked()),
         prefersReducedMotion: () => Boolean(

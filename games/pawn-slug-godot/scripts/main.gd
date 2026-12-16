@@ -14,6 +14,7 @@ const SetpieceVisual := preload("res://scripts/setpiece_visual.gd")
 const StageGeometryPolicy := preload("res://scripts/stage_geometry_policy.gd")
 const StageManifestLoader := preload("res://scripts/stage_manifest_loader.gd")
 const RuntimeBootstrap := preload("res://scripts/runtime_bootstrap.gd")
+const MissionSession := preload("res://scripts/mission_session.gd")
 const DEFAULT_STAGE_ID := "industrial_front_v1"
 const STAGE_CATALOG := ["industrial_front_v1", "harbor_raid_v1", "alpine_fortress_v1", "jungle_relay_v1"]
 const VIEW_SIZE := Vector2(1280.0, 720.0)
@@ -177,6 +178,8 @@ var extraction_visual
 var environment_visual
 var _parallax_root: Node2D
 var _startup_ready_sent := false
+var _mission_session := MissionSession.new()
+var _mission_gate_shown := false
 var _camera_kick := Vector2.ZERO
 var _reduced_motion := false
 var _hostile_fire_gap_remaining := 0.0
@@ -225,6 +228,12 @@ func _ready() -> void:
     player.connect("checkpoint_changed", Callable(self, "_on_player_checkpoint_changed"))
     _apply_visual_capture_probe()
     pause_menu.connect("exit_requested", Callable(self, "_on_pause_exit_requested"))
+    pause_menu.connect("new_mission_requested", Callable(self, "_restart_mission"))
+    pause_menu.connect("pause_opened", Callable(self, "_save_on_pause"))
+    _mission_session.start(self)
+    if _mission_session.invalid:
+        set_physics_process(false)
+        player.set_physics_process(false)
     touch_controls.connect("pause_requested", Callable(pause_menu, "toggle_pause"))
     touch_controls.connect("weapon_cycle_requested", Callable(self, "_on_touch_weapon_cycle_requested"))
     _sync_hud()
@@ -394,6 +403,20 @@ func _process(delta: float) -> void:
             return
         _startup_ready_sent = true
         _notify_parent("ready")
+        if _mission_session.invalid:
+            _notify_parent("mission-save-invalid")
+            _show_mission_gate("PARTIDA INCOMPATIBLE", "No se ha podido restaurar la partida. Se conserva el guardado hasta que decidas empezar otra.", "Nueva partida")
+            return
+        if _mission_session.restored:
+            _notify_parent("mission-restored")
+        _mission_session.save_now()
+
+    if player.is_game_over and player._death_remaining <= 0.0:
+        _show_mission_gate("GAME OVER · MISIÓN FALLIDA", "Matthias no tiene vidas disponibles.", "Reintentar misión")
+        return
+    if mission_complete:
+        _show_mission_gate("OPERACIÓN COMPLETA", "Misión completada. Tu victoria queda registrada en esta partida.", "Nueva partida")
+        return
 
     if touch_controls != null and touch_controls.orientation_blocked():
         enemy_projectiles.clear()
@@ -415,6 +438,7 @@ func _process(delta: float) -> void:
     _update_pickups()
     _enforce_boss_arena()
     _check_victory()
+    _mission_session.tick(delta)
     queue_redraw()
 
 func _on_player_fired(origin: Vector2, direction: Vector2, shot: Dictionary) -> void:
@@ -465,7 +489,26 @@ func _on_player_weapon_changed(_weapon_id: String, _ammo_remaining: int) -> void
 func _on_touch_weapon_cycle_requested(step: int) -> void:
     player.cycle_weapon(step)
 
+func _save_on_pause() -> void:
+    _mission_session.save_now()
+
+func _show_mission_gate(title: String, description: String, action: String) -> void:
+    if _mission_gate_shown:
+        return
+    _mission_gate_shown = true
+    touch_controls.release_all()
+    pause_menu.show_mission_gate(title, description, action)
+
+func _restart_mission() -> void:
+    if OS.has_feature("web"):
+        if not _mission_session.reset(self):
+            pause_menu.show_mission_error("No se pudo borrar el guardado. Comprueba el almacenamiento del navegador.")
+        return
+    get_tree().paused = false
+    get_tree().call_deferred("reload_current_scene")
+
 func _on_pause_exit_requested() -> void:
+    _mission_session.save_now()
     touch_controls.release_all()
     get_tree().paused = false
     if OS.has_feature("web"):
@@ -539,6 +582,7 @@ func _on_player_game_over() -> void:
     enemy_projectiles.clear()
     thrown_grenades.clear()
     _sync_hud()
+    _mission_session.save_now()
     _notify_parent("gameover")
 
 func _sync_hud() -> void:
@@ -2716,6 +2760,7 @@ func _check_victory() -> void:
     if extraction_visual != null:
         extraction_visual.set_complete(true)
     player.velocity = Vector2.ZERO
+    _mission_session.save_now()
     _notify_parent("victory")
 
 func _defeat_boss() -> void:

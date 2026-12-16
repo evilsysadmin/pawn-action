@@ -14,3 +14,7 @@ This slice introduces a pure, versioned capture and codec only. No live save or 
 ## Restore expansion
 
 The fresh-scene restoration helper is tested with capture → encode → decode → reconstruct → recapture on the four authored stages. It checks canonical roster and wave identity, authored pickup/setpiece identity, body state and projectile shape before mutating the scene. The helper is deliberately not called by live boot yet; storage lifecycle, terminal UI integration, corruption handling and real Chromium reload remain activation gates. Do not invoke it on an already running mission.
+
+## Web activation candidate
+
+Same-tab reload only, using synchronous stage-scoped sessionStorage. New document navigation clears the selected stage slot before gameplay to avoid restoring an earlier account's session after login. Native saves and persistence across tab closure are out of scope. Save at 750 ms intervals, pause, pagehide/hidden, terminal transitions and explicit update; blocked/corrupt states must be visible. No autosave in visual probes. The full browser gate proves spent grenades are not refunded and corrupt data survives until an explicit restart. No backend/account data or authentication changes.
