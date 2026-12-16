@@ -70,6 +70,39 @@ func _setpiece_evidence() -> void:
         _check(art._fragments.is_empty(), "Fragments expire completely")
     gallery.free()
 
+# Evidence from the actual mission scene and HUD, with a controlled boss
+# encounter. Keep it after lifecycle assertions and out of headless runs.
+func _capture_boss_hud() -> void:
+    current_scene._render_home()
+    current_scene._buttons[0].pressed.emit()
+    if not await _wait_scene("res://main.tscn"):
+        return
+    var game = current_scene
+    var player = game.get_node("Player")
+    game.set_physics_process(false)
+    player.set_physics_process(false)
+    var deadline := Time.get_ticks_msec() + 15000
+    while not player.visual_ready() and Time.get_ticks_msec() < deadline:
+        await process_frame
+    _check(player.visual_ready(), "Boss HUD capture player sprite ready")
+    if not player.visual_ready():
+        return
+    player.global_position = Vector2(maxf(game._boss_trigger_x + 10.0, game._boss_x - 300.0), game._floor_y - 42.0)
+    game.camera.reset_smoothing()
+    game.camera.force_update_scroll()
+    game._spawn_boss_if_needed()
+    _check(game.boss_spawned and not game.boss.is_empty(), "Boss HUD capture uses actual spawned boss")
+    if not game.boss_spawned or game.boss.is_empty():
+        return
+    var hud = game.get_node("HUD")
+    hud._refresh(true)
+    _check(hud._boss_ticks[0].visible and hud._objective_fill.size.y == 9.0, "Boss armor meter displayed")
+    await _capture("native-hud-boss-active.png")
+    game.boss["hp"] = maxi(1, int(float(game.boss["max_hp"]) * 0.20))
+    hud._refresh(true)
+    _check(hud._objective_fill.color == Color("f2b063"), "Critical boss armor tint displayed")
+    await _capture("native-hud-boss-critical.png")
+
 func _run() -> void:
     await _setpiece_evidence()
     root.set_meta("pawn_action_boot_routed", true)
@@ -137,5 +170,7 @@ func _run() -> void:
         quit(1)
         return
     _check(not paused, "Pause exit must return to an unpaused menu")
+    if not _capture_dir.is_empty():
+        await _capture_boss_hud()
     print("Pawn Action menu lifecycle: %s" % ("PASS" if _failures.is_empty() else "FAIL"))
     quit(0 if _failures.is_empty() else 1)
