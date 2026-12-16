@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { captureMatchedPistolJump } from './pawn_action_matched_jump.mjs';
@@ -563,4 +564,35 @@ console.log(JSON.stringify({
   captures: captures.length,
   legacyOutputPath,
 }));
-await browser.close();
+// Controlled real-Web fallback reproduction. Only Playwright blocks the newer
+// CDN banks; no runtime configuration, CDN objects or gameplay rules change.
+// This tests the exact v6 pistol bytes previously identified in visual review.
+const v6PistolUrl = 'https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/releases/f9134382bb1adb60/pawn_slug_godot_atlases_v2/matthias_pistol_godot_strict_8x11_256_v6.png';
+const v6PistolSha = 'f07fa7f1493e27ebbe7d5734e9389e08e69d911ff53a5365048dc15cfd44bfbf';
+const blockNewBanks = /^https:\/\/assets\.chess-studio\.shadowops\.dpdns\.org\/pawn-slug-godot\/matthias\/(head-integrity-v1|pose-semantics-v1)\//;
+let blocked = 0;
+const block = async route => { blocked += 1; await route.abort('failed'); };
+await page.route(blockNewBanks, block);
+try {
+  const [response, fallback] = await Promise.all([
+    page.waitForResponse(r => r.url() === v6PistolUrl && r.ok(), { timeout: 45_000 }),
+    loadStage(detailedStage, { groundContactProbe: true }),
+  ]);
+  const sha256 = createHash('sha256').update(await response.body()).digest('hex');
+  await page.waitForFunction(() => typeof window.__pawnSlugGroundContactReport === 'string', null, { timeout: 20_000 });
+  const result = JSON.parse(await page.evaluate(() => window.__pawnSlugGroundContactReport));
+  const evidence = { ...result, sha256, blockedCanonicalRequests: blocked };
+  await writeFile(outputDir + '/web-matthias-v6-fallback.json', JSON.stringify(evidence, null, 2) + '\n');
+  await capture('web-matthias-v6-fallback');
+  await captureDetailedCloseup('web-matthias-v6-fallback', fallback.canvas);
+  console.log('MATTHIAS_V6_WEB_FALLBACK ' + JSON.stringify(evidence));
+  if (result.error || result.generation !== 'legacy-full' || result.cellWidth !== 256 ||
+      result.cellHeight !== 256 || blocked < 1 || sha256 !== v6PistolSha ||
+      ![result.floorY, result.collisionFootY, result.visualFootY, result.gap, result.canvasGap].every(Number.isFinite) ||
+      Math.abs(result.collisionFootY - result.floorY) > 2 || Math.abs(result.gap) > 6) {
+    throw new Error('Strict v6 fallback grounding failed: ' + JSON.stringify(evidence));
+  }
+} finally {
+  await page.unroute(blockNewBanks, block);
+  await browser.close();
+}
