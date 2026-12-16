@@ -58,6 +58,9 @@ const BOOTSTRAP_RETRY_LIMIT := 2
 # Large authored full banks can be slow on mobile, so this is a conservative
 # per-attempt wall-clock ceiling, not an aggressive short CDN timeout.
 const ATLAS_DOWNLOAD_TIMEOUT_SECONDS := 75.0
+# A playable legacy bank is a temporary degradation, not an authoritative cache.
+# Give the selected weapon one non-blocking recovery attempt per scene, at idle.
+const CANONICAL_RECOVERY_IDLE_SECONDS := 5.0
 
 # v10 remains an experimental candidate only. Runtime now uses the coherent
 # strict-v17 tactical bank; v10 stays disabled because its mixed silhouettes
@@ -403,6 +406,8 @@ var _bootstrap_run_pending := 0
 var _bootstrap_full_failures: Array[String] = []
 var _bootstrap_run_failures: Array[String] = []
 var _bootstrap_complete := false
+var _canonical_recovery_attempted: Dictionary = {}
+var _canonical_recovery_idle := 0.0
 
 func _ready() -> void:
     _build_nodes()
@@ -416,6 +421,49 @@ func body_ready() -> bool:
 
 func current_weapon() -> String:
     return _weapon
+
+func _canonical_bank_ready(weapon_id: String) -> bool:
+    return _v9_ready_by_weapon.has(weapon_id) and _full_frames_by_weapon.has(weapon_id)
+
+func atlas_generation() -> String:
+    # Report the bank actually installed, not just a successful download/cache flag.
+    if not _body_ready or _body == null or _body.sprite_frames == null:
+        return "not-ready"
+    if (
+        _canonical_bank_ready(_rendered_weapon)
+        and _body.sprite_frames == _full_frames_by_weapon[_rendered_weapon]
+    ):
+        var url := String(FULL_ATLAS_URLS.get(_rendered_weapon, ""))
+        return "pose-semantics-v1" if url.contains("/pose-semantics-v1/") else STRICT_RUNTIME_GENERATION
+    if _using_full_atlas:
+        return "legacy-full"
+    if _legacy_pistol_frames != null and _body.sprite_frames == _legacy_pistol_frames:
+        return "legacy-pistol"
+    return "legacy-master"
+
+func _install_canonical_if_selected(weapon_id: String) -> void:
+    if weapon_id != _weapon or not _canonical_bank_ready(weapon_id):
+        return
+    var frames: SpriteFrames = _full_frames_by_weapon[weapon_id]
+    if not _body_ready or _rendered_weapon != weapon_id or _body.sprite_frames != frames:
+        _install_frames(frames, true)
+
+func _recover_canonical_atlas_if_needed(delta: float, idle: bool) -> void:
+    if not _body_ready or _rendered_weapon != _weapon or _dead:
+        return
+    if _canonical_bank_ready(_weapon) or _canonical_recovery_attempted.has(_weapon):
+        return
+    if not idle or _atlas_request != null or _background_full_inflight_weapon == _weapon or _bootstrap_startup_pending:
+        return
+    _canonical_recovery_idle += maxf(delta, 0.0)
+    if _canonical_recovery_idle < CANONICAL_RECOVERY_IDLE_SECONDS:
+        return
+    var url := String(FULL_ATLAS_URLS.get(_weapon, ""))
+    if url.is_empty():
+        return
+    _canonical_recovery_attempted[_weapon] = true
+    print("Matthias canonical atlas recovery: %s (%s)" % [_weapon, atlas_generation()])
+    _request_atlas(_weapon, url, "full-v9-recovery")
 
 func set_aim_direction(direction: Vector2) -> void:
     var safe_direction := direction.normalized()
@@ -443,6 +491,7 @@ func set_weapon(kind: String) -> void:
     if next == _weapon and _body_ready and _rendered_weapon == next:
         return
     _weapon = next
+    _canonical_recovery_idle = 0.0
     _one_shot_action = ""
     _hold_one_shot = false
     # The startup weapon is the only first-frame dependency. The remaining banks
@@ -503,6 +552,7 @@ func set_combat_state(hurt_remaining: float, invuln_remaining: float, dead: bool
 func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, crouching: bool, landed_now: bool, vertical_speed: float, facing: float, fired_now: bool) -> void:
     _facing = -1.0 if facing < 0.0 else 1.0
     _facing_root.scale.x = _facing
+    _recover_canonical_atlas_if_needed(delta, on_floor and horizontal_speed_ratio <= 0.08 and not crouching and not fired_now and not _climbing and _one_shot_action.is_empty())
 
     if _climbing and _body_ready and not _dead:
         _apply_climb_visual()
@@ -846,6 +896,12 @@ func _on_bootstrap_atlas_loaded(
     request: HTTPRequest,
 ) -> void:
     _dispose_bootstrap_request(request)
+    # A foreground request may already have admitted this exact bank. Do not
+    # replace its SpriteFrames or regress to a fallback because of a stale retry.
+    if layout == "full-v9" and _canonical_bank_ready(weapon_id):
+        _install_canonical_if_selected(weapon_id)
+        _settle_bootstrap_request(weapon_id, layout, true)
+        return
     if result == HTTPRequest.RESULT_TIMEOUT:
         push_warning("Matthias atlas timeout: %s %s attempt %d" % [weapon_id, layout, attempt + 1])
     if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
@@ -883,10 +939,10 @@ func _on_bootstrap_atlas_loaded(
             _run12_ready_by_weapon[weapon_id] = true
 
     if accepted:
-        if layout == "full-v9" and weapon_id == _weapon and not _body_ready:
-            # Show the game as soon as the equipped bank is decoded. Non-critical
-            # weapons and run overlays continue through the bootstrap in parallel.
-            _install_or_request_weapon()
+        if layout == "full-v9":
+            # Also replace an already visible legacy bank; visibility alone is
+            # not evidence that the canonical bank is installed.
+            _install_canonical_if_selected(weapon_id)
         _settle_bootstrap_request(weapon_id, layout, true)
         return
 
@@ -962,7 +1018,9 @@ func _finish_atlas_bootstrap() -> void:
 
 func _install_or_request_weapon() -> void:
     if _full_frames_by_weapon.has(_weapon):
-        _install_frames(_full_frames_by_weapon[_weapon], true)
+        var frames: SpriteFrames = _full_frames_by_weapon[_weapon]
+        if not _body_ready or _rendered_weapon != _weapon or _body.sprite_frames != frames:
+            _install_frames(frames, true)
         return
 
     var full_url := String(FULL_ATLAS_URLS.get(_weapon, ""))
@@ -1049,6 +1107,10 @@ func _request_atlas(weapon_id: String, url: String, layout: String) -> void:
             push_warning("Matthias v10 locomotion request could not start; keeping strict-v9")
             _resume_selected_weapon_after_optional_atlas()
             return
+        if layout == "full-v9-recovery":
+            push_warning("Matthias canonical recovery could not start: %s; retaining playable bank" % weapon_id)
+            _resume_selected_weapon_after_optional_atlas()
+            return
         if layout in ["full-v9", "full-v7-source"] and _request_full_fallback(weapon_id):
             return
         _ensure_master()
@@ -1061,10 +1123,23 @@ func _on_atlas_loaded(result: int, response_code: int, _headers: PackedStringArr
         _atlas_request = null
     _atlas_request_weapon = ""
     _atlas_request_layout = ""
+    # Canonical always wins, even if a legacy request completes later. In
+    # particular never overwrite its frames while leaving the v9 scale flags set.
+    if (
+        requested_layout in ["full-v9", "full-v9-recovery", "full-v7-source", "full", "legacy-pistol"]
+        and _canonical_bank_ready(requested_weapon)
+    ):
+        _install_canonical_if_selected(requested_weapon)
+        _resume_selected_weapon_after_optional_atlas()
+        return
     if result == HTTPRequest.RESULT_TIMEOUT:
         push_warning("Matthias active atlas timeout: %s %s" % [requested_weapon, requested_layout])
 
     if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
+        if requested_layout == "full-v9-recovery":
+            push_warning("Matthias canonical recovery HTTP failure: %s (%s/%s); retaining playable bank" % [requested_weapon, result, response_code])
+            _resume_selected_weapon_after_optional_atlas()
+            return
         if requested_layout == "run12-v22":
             push_warning("Matthias run12 v22 download failed; keeping eight-frame run")
             _resume_selected_weapon_after_optional_atlas()
@@ -1079,6 +1154,10 @@ func _on_atlas_loaded(result: int, response_code: int, _headers: PackedStringArr
         return
     var image := _decode_raster(bytes)
     if image == null:
+        if requested_layout == "full-v9-recovery":
+            push_warning("Matthias canonical recovery decode failure: %s; retaining playable bank" % requested_weapon)
+            _resume_selected_weapon_after_optional_atlas()
+            return
         if requested_layout == "run12-v22":
             push_warning("Matthias run12 v22 PNG decode failed; keeping eight-frame run")
             _resume_selected_weapon_after_optional_atlas()
@@ -1093,9 +1172,13 @@ func _on_atlas_loaded(result: int, response_code: int, _headers: PackedStringArr
         return
 
     var frames: SpriteFrames
-    if requested_layout == "full-v9":
+    if requested_layout in ["full-v9", "full-v9-recovery"]:
         frames = _build_v9_frames(image, requested_weapon)
         if frames == null:
+            if requested_layout == "full-v9-recovery":
+                push_warning("Matthias canonical recovery rejected: %s; retaining playable bank" % requested_weapon)
+                _resume_selected_weapon_after_optional_atlas()
+                return
             if _request_full_fallback(requested_weapon):
                 return
         else:
@@ -1191,7 +1274,7 @@ func _on_atlas_loaded(result: int, response_code: int, _headers: PackedStringArr
             _legacy_pistol_frames = frames
 
     if requested_weapon == _weapon and frames != null:
-        _install_frames(frames, requested_layout in ["full-v9", "full-v7-source", "full"])
+        _install_frames(frames, requested_layout in ["full-v9", "full-v9-recovery", "full-v7-source", "full"])
     else:
         _install_or_request_weapon()
 
@@ -1831,6 +1914,7 @@ func _build_fallback_frames() -> void:
         _fallback_frames_by_weapon[weapon_id] = frames
 
 func _install_frames(frames: SpriteFrames, authored_full: bool) -> void:
+    var changed := _rendered_weapon != _weapon or _body.sprite_frames != frames
     _body.sprite_frames = frames
     var v9_ready := _v9_ready_by_weapon.has(_weapon)
     var v10_ready := _v10_ready_by_weapon.has(_weapon)
@@ -1845,6 +1929,9 @@ func _install_frames(frames: SpriteFrames, authored_full: bool) -> void:
     _rendered_weapon = _weapon
     _body_ready = true
     _body.visible = true
+    if changed:
+        _canonical_recovery_idle = 0.0
+        print("Matthias atlas installed: weapon=%s generation=%s" % [_rendered_weapon, atlas_generation()])
     _one_shot_action = ""
     _hold_one_shot = false
     if not _animation_available(_action):
