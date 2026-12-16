@@ -357,6 +357,7 @@ const SHOOT_FACE_REPAIR_CUT_X := {
 
 static var _full_frames_by_weapon: Dictionary = {}
 static var _full_body_y_by_weapon: Dictionary = {}
+static var _idle_visible_foot_lines_by_weapon: Dictionary = {}
 static var _full_muzzle_by_weapon: Dictionary = {}
 static var _directional_ready_by_weapon: Dictionary = {}
 static var _directional_body_y_by_weapon: Dictionary = {}
@@ -408,6 +409,7 @@ var _bootstrap_run_failures: Array[String] = []
 var _bootstrap_complete := false
 var _canonical_recovery_attempted: Dictionary = {}
 var _canonical_recovery_idle := 0.0
+var _ground_contact_logged: Dictionary = {}
 
 func _ready() -> void:
     _build_nodes()
@@ -662,6 +664,7 @@ func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, 
     _sync_muzzle()
     _sync_modulate()
     _flash.visible = _muzzle_remaining > 0.0 and _body_ready and not _dead
+    _log_ground_contact_once(on_floor)
 
 func _shoot_action_for_state(on_floor: bool, crouching: bool, locomoting_now: bool) -> String:
     if not _using_full_atlas:
@@ -1586,20 +1589,85 @@ func _select_v9_run_source_row(image: Image, weapon_id: String) -> int:
 # Only eight small half-cells are inspected at admission, never during play.
 # Using the idle row avoids muzzle flashes, airborne poses and death effects;
 # a fixed pivot preserves the authored relative motion of all other rows.
+# Diagnostic silhouette measurement. A nearly transparent fringe, shadow or
+# isolated pixel must not be mistaken for a visible boot. Require several
+# adjacent rows of substantial opaque coverage. This is diagnostic only:
+# preserve the approved bank pivot until real captures establish the cause.
+func _visible_foot_line(lower_idle: Image) -> int:
+    if lower_idle.get_format() != Image.FORMAT_RGBA8:
+        lower_idle = lower_idle.duplicate() as Image
+        lower_idle.convert(Image.FORMAT_RGBA8)
+    var pixels := lower_idle.get_data()
+    var width := lower_idle.get_width()
+    var height := lower_idle.get_height()
+    var consecutive := 0
+    var candidate := -1
+    for y in range(height - 1, -1, -1):
+        var solid := 0
+        for x in range(0, width, 2):
+            if pixels[(y * width + x) * 4 + 3] >= 128:
+                solid += 1
+        if solid >= 4:
+            if consecutive == 0:
+                candidate = y + 1
+            consecutive += 1
+            if consecutive >= 3:
+                return candidate
+        else:
+            consecutive = 0
+    return -1
+
+func _log_ground_contact_once(on_floor: bool) -> void:
+    if not on_floor or not _body_ready or _dead or _climbing or _action != "idle":
+        return
+    var player := get_parent() as CharacterBody2D
+    if player == null or not player.is_on_floor():
+        return
+    var generation := atlas_generation()
+    var key := _rendered_weapon + ":" + generation
+    if _ground_contact_logged.has(key):
+        return
+    var lines: Array = _idle_visible_foot_lines_by_weapon.get(_rendered_weapon, [])
+    if not _canonical_bank_ready(_rendered_weapon) or lines.is_empty():
+        return
+    var frame_index := clampi(_body.frame, 0, lines.size() - 1)
+    var foot_line := int(lines[frame_index])
+    if foot_line < 0:
+        return
+    var collider_foot := _facing_root.global_position.y
+    var visible_foot := _body.to_global(Vector2(0.0, float(foot_line) - float(V9_ATLAS_CELL_SIZE) * 0.5)).y
+    var support_y := INF
+    for i in range(player.get_slide_collision_count()):
+        var collision := player.get_slide_collision(i)
+        if collision.get_normal().dot(Vector2.UP) > 0.7:
+            support_y = collision.get_position().y
+            break
+    if not is_finite(support_y):
+        return
+    _ground_contact_logged[key] = true
+    print("Matthias ground contact: weapon=%s generation=%s frame=%s colliderFootY=%.2f supportY=%.2f visibleFootY=%.2f gap=%.2f" % [
+        _rendered_weapon, generation, frame_index, collider_foot, support_y, visible_foot, support_y - visible_foot
+    ])
+
 func _measure_v9_body_y(image: Image, weapon_id: String) -> float:
     var half_cell := V9_ATLAS_CELL_SIZE >> 1
     if image == null or image.get_width() != V9_ATLAS_SIZE.x or image.get_height() < V9_ATLAS_CELL_SIZE:
         return V9_BODY_Y
     var foot_lines: Array[int] = []
+    var visible_lines: Array[int] = []
     for column in range(V9_ATLAS_COLUMNS):
         var lower_idle := image.get_region(Rect2i(
             column * V9_ATLAS_CELL_SIZE, half_cell, V9_ATLAS_CELL_SIZE, half_cell
         ))
+        var solid_line := _visible_foot_line(lower_idle)
+        visible_lines.append(half_cell + solid_line if solid_line >= 0 else -1)
         var used := lower_idle.get_used_rect()
         # A tiny isolated speck or an empty cell is not a boot silhouette.
         if used.size.x < 8 or used.size.y < 8:
             continue
         foot_lines.append(half_cell + used.end.y)
+    _idle_visible_foot_lines_by_weapon[weapon_id] = visible_lines
+    print("Matthias idle alpha contact: weapon=%s alphaBounds=%s visibleFootLines=%s" % [weapon_id, str(foot_lines), str(visible_lines)])
     if foot_lines.size() < 5:
         push_warning("Matthias idle foot line unavailable for %s; retaining nominal anchor" % weapon_id)
         return V9_BODY_Y
