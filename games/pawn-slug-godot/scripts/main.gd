@@ -3,6 +3,7 @@ extends Node2D
 const EnemyVisual := preload("res://scripts/enemy_visual.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
 const BossVisual := preload("res://scripts/boss_visual.gd")
+const ExplosionVisual := preload("res://scripts/explosion_visual.gd")
 const ExtractionVisual := preload("res://scripts/extraction_visual.gd")
 const EnvironmentVisual := preload("res://scripts/environment_visual.gd")
 const ParallaxLayerVisual := preload("res://scripts/parallax_layer_visual.gd")
@@ -85,7 +86,7 @@ const GRENADE_FRICTION := 0.72
 const GRENADE_RADIUS := 210.0
 const GRENADE_DAMAGE := 125
 const PANZER_BLAST_RADIUS := 152.0
-const EXPLOSION_VISUAL_SECONDS := 0.28
+const EXPLOSION_VISUAL_SECONDS := 0.82
 const MUZZLE_FLASH_SECONDS := 0.085
 const IMPACT_FX_SECONDS := 0.16
 const CAMERA_KICK_DECAY := 32.0
@@ -2930,15 +2931,7 @@ func _draw_grenades() -> void:
 
 func _draw_explosions() -> void:
     for effect in explosion_fx:
-        var position: Vector2 = effect["position"]
-        var age := float(effect["age"])
-        var duration := float(effect["duration"])
-        var max_radius := float(effect["radius"])
-        var phase := clampf(age / duration, 0.0, 1.0)
-        var radius := lerpf(18.0, minf(max_radius, 92.0), phase)
-        var alpha := 1.0 - phase
-        draw_circle(position, radius * 0.48, Color(1.0, 0.42, 0.16, alpha * 0.28))
-        draw_arc(position, radius, 0.0, TAU, 32, Color(1.0, 0.72, 0.28, alpha * 0.75), 5.0)
+        ExplosionVisual.draw_effect(self, effect, _reduced_motion)
 
 func _kick_camera_for_weapon(weapon: String, direction: Vector2) -> void:
     var strength := 2.2

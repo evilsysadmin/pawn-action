@@ -79,6 +79,7 @@ jobs:
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_initial_v4_atlas_smoke.gd
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_ambient_smoke.gd
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_material_smoke.gd
+          "$godot" --headless --path games/pawn-slug-godot --script res://tests/explosion_visual_smoke.gd
       - name: All four campaign stages remain traversable
         shell: bash
         run: |
