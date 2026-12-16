@@ -143,6 +143,20 @@ jobs:
           node --check scripts/pawn_action_web_mobile_smoke.mjs
           PAWN_SLUG_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" node scripts/pawn_action_web_mobile_smoke.mjs
           PAWN_SLUG_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" node scripts/pawn_action_web_menu_smoke.mjs
+      - name: Capture actual rendered Game Over and menu lifecycle in Godot
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/visual-evidence"
+          godot="$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot"
+          # Playwright's Chromium dependencies already include Xvfb.
+          PAWN_ACTION_MENU_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" \
+            LIBGL_ALWAYS_SOFTWARE=1 timeout 150 xvfb-run -a -s '-screen 0 1280x720x24' \
+              "$godot" --path games/pawn-slug-godot --resolution 1280x720 --script res://tests/front_menu_smoke.gd
+          for name in native-front-menu native-stage-selection native-game-over native-menu-after-defeat; do
+            test -s "visual-evidence/$name.png"
+          done
       - name: Build SHA-bound Chromium visual review packet (not visual approval)
         shell: bash
         env:

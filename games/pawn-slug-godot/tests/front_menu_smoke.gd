@@ -1,6 +1,7 @@
 extends SceneTree
 
 var _failures: Array[String] = []
+var _capture_dir := OS.get_environment("PAWN_ACTION_MENU_CAPTURE_DIR")
 
 func _initialize() -> void:
     call_deferred("_run")
@@ -18,14 +19,27 @@ func _wait_scene(path: String) -> bool:
     _check(false, "Scene not reached: " + path)
     return false
 
+func _capture(filename: String) -> void:
+    if _capture_dir.is_empty():
+        return
+    await RenderingServer.frame_post_draw
+    var image := root.get_texture().get_image()
+    if image == null or image.is_empty():
+        _check(false, "Missing rendered menu evidence: " + filename)
+        return
+    var error := image.save_png(_capture_dir.path_join(filename))
+    _check(error == OK, "Could not save rendered menu evidence: " + filename)
+
 func _run() -> void:
     root.set_meta("pawn_action_boot_routed", true)
     change_scene_to_file("res://front_menu.tscn")
     if not await _wait_scene("res://front_menu.tscn"):
         quit(1)
         return
+    await _capture("native-front-menu.png")
     current_scene._render_stages()
     _check(current_scene._buttons.size() == 5, "All four stage choices and back must exist")
+    await _capture("native-stage-selection.png")
     current_scene._render_home()
     current_scene._buttons[0].pressed.emit()
     if not await _wait_scene("res://main.tscn"):
@@ -33,6 +47,16 @@ func _run() -> void:
         return
     var game = current_scene
     var player = game.get_node("Player")
+    if not _capture_dir.is_empty():
+        # The native capture is a real game scene, not a mock. Await its
+        # normal sprite bootstrap so the defeat picture includes Matthias.
+        var deadline := Time.get_ticks_msec() + 90000
+        while not player.visual_ready() and Time.get_ticks_msec() < deadline:
+            await process_frame
+        _check(player.visual_ready(), "Native capture player sprite not ready")
+        if not player.visual_ready():
+            quit(1)
+            return
     player.lives = 2
     player.invuln_remaining = 0.0
     player.take_damage(player.hp)
@@ -45,11 +69,17 @@ func _run() -> void:
     _check(not game.get_node("HUD").visible, "HUD must not compete with Game Over")
     await create_timer(1.0, true, false, true).timeout
     _check(paused, "Final death must freeze battlefield")
+    var title := game.get_node("GameOver").find_child("GameOverTitle", true, false) as Label
+    _check(title != null and title.is_visible_in_tree() and title.text == "GAME OVER", "Final defeat title must be visible")
+    game.pause_menu.toggle_pause()
+    _check(paused, "Pause shortcut must not reopen the defeated run")
+    await _capture("native-game-over.png")
     await create_timer(3.3, true, false, true).timeout
     if not await _wait_scene("res://front_menu.tscn"):
         quit(1)
         return
     _check(not paused, "Menu must not inherit paused scene tree")
+    await _capture("native-menu-after-defeat.png")
     current_scene._render_stages()
     current_scene._buttons[1].pressed.emit()
     if not await _wait_scene("res://main.tscn"):
