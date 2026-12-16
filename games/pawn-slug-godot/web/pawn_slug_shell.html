@@ -337,6 +337,7 @@
         return new URLSearchParams(window.location.search).get('stage') || '';
       };
       const missionKind = stage => {
+        if (!missionEnabled()) return '';
         try {
           if (!validStage(stage)) return '';
           const data = sessionStorage.getItem(missionKey(stage));
@@ -348,6 +349,7 @@
         } catch (_) { return ''; }
       };
       const missionLastStage = () => {
+        if (!missionEnabled()) return '';
         try {
           const last = sessionStorage.getItem(lastKey);
           return validStage(last) && missionKind(last) ? last : stages.find(stage => missionKind(stage)) || '';
@@ -395,12 +397,12 @@
         return lastMissionWriteOk;
       };
       const leaveMission = stage => {
+        if (!validStage(stage) || !missionEnabled()) return;
         missionCallback = null;
-        if (!validStage(stage)) return;
         try { sessionStorage.setItem(routeKey, 'menu'); } catch (_) {}
       };
       const discardMission = stage => {
-        if (!validStage(stage)) return false;
+        if (!validStage(stage) || !missionEnabled()) return false;
         missionResetting = true;
         try {
           sessionStorage.removeItem(missionKey(stage));
