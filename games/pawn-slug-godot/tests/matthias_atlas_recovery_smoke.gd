@@ -148,6 +148,74 @@ func _run() -> void:
         pending.queue_free()
     await process_frame
 
+    # A legacy full bank must remain playable while canonical recovery is
+    # attempted once, then be upgraded without accepting a stale legacy reply.
+    var degraded = _new_probe()
+    degraded._weapon = "machinegun"
+    MatthiasArt._full_frames_by_weapon["machinegun"] = frames
+    degraded._install_or_request_weapon()
+    _expect(degraded.atlas_generation() == "legacy-full",
+        "diagnostics identify installed legacy frames, not a successful load flag")
+    degraded._recover_canonical_atlas_if_needed(MatthiasArt.CANONICAL_RECOVERY_IDLE_SECONDS, false)
+    _expect(degraded.foreground_requests.is_empty(),
+        "canonical recovery does not start during active gameplay")
+    degraded._recover_canonical_atlas_if_needed(MatthiasArt.CANONICAL_RECOVERY_IDLE_SECONDS, true)
+    _expect(degraded.foreground_requests.count("machinegun:full-v9-recovery") == 1,
+        "visible legacy bank gets one canonical recovery attempt")
+    _expect(degraded.body_ready() and degraded._body.sprite_frames == frames,
+        "canonical recovery keeps the existing playable body visible")
+    degraded._on_atlas_loaded(
+        HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray()
+    )
+    degraded._recover_canonical_atlas_if_needed(MatthiasArt.CANONICAL_RECOVERY_IDLE_SECONDS, true)
+    _expect(degraded.foreground_requests.size() == 1,
+        "failed recovery is bounded and does not request another legacy bank")
+    _expect(degraded.body_ready() and degraded.atlas_generation() == "legacy-full",
+        "failed recovery retains the playable fallback")
+
+    var canonical_frames: SpriteFrames = frames.duplicate() as SpriteFrames
+    MatthiasArt._full_frames_by_weapon["machinegun"] = canonical_frames
+    MatthiasArt._v9_ready_by_weapon["machinegun"] = true
+    _expect(degraded.atlas_generation() == "legacy-full",
+        "canonical cache presence alone does not misreport the displayed bank")
+    # Synthetic idle strip: seven normal silhouettes and one low outlier.
+    # A new art generation may have more transparent padding below the boots.
+    var idle_strip := Image.create(
+        MatthiasArt.V9_ATLAS_SIZE.x, MatthiasArt.V9_ATLAS_CELL_SIZE, false, Image.FORMAT_RGBA8
+    )
+    idle_strip.fill(Color.TRANSPARENT)
+    for column in range(MatthiasArt.V9_ATLAS_COLUMNS):
+        var foot_line := 382 if column == 0 else 320
+        idle_strip.fill_rect(Rect2i(column * MatthiasArt.V9_ATLAS_CELL_SIZE + 140, 220, 90, foot_line - 220), Color.WHITE)
+    var measured_body_y: float = degraded._measure_v9_body_y(idle_strip, "machinegun")
+    var expected_body_y := -(320.0 - 208.0) * MatthiasArt.V9_BODY_SCALE
+    _expect(is_equal_approx(measured_body_y, expected_body_y),
+        "measured bank anchor ignores transparent padding and one low outlier")
+    MatthiasArt._full_body_y_by_weapon["machinegun"] = measured_body_y
+    degraded._install_canonical_if_selected("machinegun")
+    _expect(is_equal_approx(degraded._body.position.y, expected_body_y),
+        "canonical install uses measured anchor rather than historical fixed pivot")
+    for action in ["idle", "run", "jump", "land", "shoot"]:
+        degraded._apply_body_transform(action, 0)
+        _expect(is_equal_approx(degraded._body.position.y, expected_body_y),
+            "stable bank anchor is preserved across " + action)
+    _expect(degraded.atlas_generation() == MatthiasArt.STRICT_RUNTIME_GENERATION,
+        "canonical bank replaces a visible legacy body")
+    _expect(degraded._body.sprite_frames == canonical_frames,
+        "canonical promotion installs the actual canonical resource")
+    degraded._request_atlas("machinegun", "unused", "full")
+    degraded._on_atlas_loaded(
+        HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), image.save_png_to_buffer()
+    )
+    _expect(MatthiasArt._full_frames_by_weapon["machinegun"] == canonical_frames,
+        "late legacy completion cannot overwrite the authoritative cache")
+    _expect(degraded._body.sprite_frames == canonical_frames and degraded.body_ready(),
+        "late legacy completion cannot replace or hide the canonical body")
+    degraded.queue_free()
+    MatthiasArt._full_frames_by_weapon.erase("machinegun")
+    MatthiasArt._v9_ready_by_weapon.erase("machinegun")
+    MatthiasArt._full_body_y_by_weapon.erase("machinegun")
+
     # Do not leak synthetic assets or request objects into another test.
     art.queue_free()
     await process_frame
@@ -156,5 +224,5 @@ func _run() -> void:
         print("FAIL Matthias atlas recovery: %d" % _failures.size())
         quit(1)
         return
-    print("OK Matthias SMG: early pickup, bounded timeout, foreground recovery, cancelled stale requests, optional callback resume")
+    print("OK Matthias SMG: early pickup, bounded timeout, foreground recovery, cancelled stale requests, optional callback resume, bounded canonical promotion and late fallback rejection")
     quit(0)
