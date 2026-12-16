@@ -11,6 +11,44 @@ func _expect(condition: bool, message: String) -> void:
         failures += 1
         push_error(message)
 
+# Render actual EnemyVisual nodes in the existing native evidence job.
+# Four independent samples avoid wall-clock timing races during capture.
+func _capture_enemy_health(capture_dir: String) -> void:
+    var scene := Node2D.new()
+    root.add_child(scene)
+    var backdrop := ColorRect.new()
+    backdrop.size = Vector2(1280.0, 720.0)
+    backdrop.color = Color("192226")
+    scene.add_child(backdrop)
+    var enemy_script = load("res://scripts/enemy_visual.gd")
+    var states := ["INTACTO", "IMPACTO", "DESVANECIENDO", "OCULTO"]
+    for column in range(states.size()):
+        var enemy = enemy_script.new()
+        enemy.configure("pawn", "machinegun", 160.0, 3, 3)
+        scene.add_child(enemy)
+        var x := 160.0 + float(column) * 320.0
+        enemy.sync_state(x, 430.0, 1.0, false, 3, 3, 1.0)
+        enemy.set_process(false)
+        if column > 0:
+            enemy.sync_state(x, 430.0, 1.0, false, 1, 3, 1.0)
+            enemy._update_health_bar(0.0)
+            if column == 2:
+                enemy._update_health_bar(2.0)
+            elif column == 3:
+                enemy._update_health_bar(2.3)
+        _expect(is_equal_approx(enemy._health_bar_alpha(), [0.0, 1.0, 0.5, 0.0][column]), "Enemy health evidence state: " + states[column])
+        var title := Label.new()
+        title.text = states[column]
+        title.position = Vector2(x - 100.0, 165.0)
+        title.add_theme_font_size_override("font_size", 22)
+        scene.add_child(title)
+    await RenderingServer.frame_post_draw
+    var image := root.get_texture().get_image()
+    _expect(image != null and not image.is_empty(), "Rendered enemy health evidence available")
+    if image != null and not image.is_empty():
+        _expect(image.save_png(capture_dir.path_join("native-enemy-health-context.png")) == OK, "Save contextual enemy health gallery")
+    scene.free()
+
 func _run() -> void:
     var gallery := Node2D.new()
     root.add_child(gallery)
@@ -65,5 +103,7 @@ func _run() -> void:
         if image != null and not image.is_empty():
             _expect(image.save_png(capture_dir.path_join("native-panzer-rook-damage.png")) == OK, "Save boss visual gallery")
     gallery.free()
+    if not capture_dir.is_empty():
+        await _capture_enemy_health(capture_dir)
     print("PANZER_ROOK_DAMAGE_SMOKE failures=", failures)
     quit(1 if failures else 0)
