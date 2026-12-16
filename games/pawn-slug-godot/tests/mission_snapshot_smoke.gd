@@ -12,6 +12,18 @@ func _expect(condition: bool, message: String) -> void:
         failures += 1
         push_error(message)
 
+func _expect_combat_hud(runtime: Node) -> void:
+    var hud = runtime.get_node("HUD")
+    hud._refresh(true)
+    _expect(hud.get_node_or_null("MovementHintPanel") == null, "combat HUD has no persistent instructions")
+    _expect(not hud.get_node("Panel").visible and not hud.get_node("StatusBar").visible, "legacy HUD is hidden")
+    _expect(hud._health_value.text == "1 / 3", "combat HUD reads live health")
+    _expect(hud._health_segments[0].color != hud._health_segments[1].color and hud._health_segments[1].color == hud._health_segments[2].color, "combat HUD displays exactly one filled health segment")
+    _expect(hud._lives.text == "2" and hud._grenades.text == "1", "combat HUD reads lives and grenades")
+    _expect(hud._ammo.text == ("∞" if runtime.player.current_ammo() < 0 else str(runtime.player.current_ammo())), "combat HUD reads current weapon ammunition")
+    _expect(hud._status.mouse_filter == Control.MOUSE_FILTER_IGNORE and hud._objective_panel.mouse_filter == Control.MOUSE_FILTER_IGNORE, "combat HUD does not intercept input")
+    _expect(hud._objective_fill.size.x >= 0.0 and hud._objective_fill.size.x <= 224.0, "combat HUD progress stays bounded")
+
 func _run() -> void:
     var scene: PackedScene = load("res://main.tscn")
     var runtime = scene.instantiate()
@@ -21,6 +33,7 @@ func _run() -> void:
     player.lives = 2
     player.grenades = 1
     player.arsenal["machinegun"] = {"unlocked": true, "ammo": 17}
+    _expect_combat_hud(runtime)
     runtime.enemies[0]["hp"] = 0
     runtime.pickups[0]["taken"] = true
     # Exercise live mutable geometry and projectiles, not only player stats.
