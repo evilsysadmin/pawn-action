@@ -97,6 +97,7 @@ jobs:
           done
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_atlas_recovery_smoke.gd
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_initial_v4_atlas_smoke.gd
+          "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_feedback_smoke.gd
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_ambient_smoke.gd
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_material_smoke.gd
           "$godot" --headless --path games/pawn-slug-godot --script res://tests/explosion_visual_smoke.gd
@@ -214,6 +215,18 @@ jobs:
             LIBGL_ALWAYS_SOFTWARE=1 timeout 45 xvfb-run -a -s '-screen 0 1280x720x24' \
               "$godot" --path games/pawn-slug-godot --resolution 1280x720 --script res://tests/boss_damage_smoke.gd
           test -s visual-evidence/native-panzer-rook-damage.png
+      - name: Capture actual enemy impact and fall stages in Godot
+        shell: bash
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/visual-evidence"
+          godot="$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot"
+          PAWN_ACTION_ENEMY_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" \
+            LIBGL_ALWAYS_SOFTWARE=1 timeout 45 xvfb-run -a -s '-screen 0 1280x720x24' \
+              "$godot" --path games/pawn-slug-godot --resolution 1280x720 --script res://tests/enemy_feedback_smoke.gd
+          test -s visual-evidence/native-enemy-impact.png
+          test -s visual-evidence/native-enemy-fall.png
       - name: Build SHA-bound Chromium visual review packet (not visual approval)
         shell: bash
         env:
