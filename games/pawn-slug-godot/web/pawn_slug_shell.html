@@ -213,15 +213,29 @@
       let checking = false;
       let availableRelease = "";
       let dismissedRelease = "";
+      async function refreshReleaseSession() {
+        try {
+          // A separate route ensures an older Worker cannot run its
+          // standalone login script and navigate this live game.
+          if (typeof window.__pawnActionRefreshSession !== "function")
+            await import("/_shadowops/session-refresh.js");
+          return await window.__pawnActionRefreshSession?.() === "ready";
+        } catch { return false; }
+      }
       async function checkRelease() {
         if (document.hidden || checking || performance.now() - lastCheck < 30000) return;
         lastCheck = performance.now();
         checking = true;
         try {
-          const response = await fetch(window.location.pathname, {
+          const requestRelease = () => fetch(window.location.pathname, {
             method: "HEAD", cache: "no-store", credentials: "same-origin", redirect: "error",
             signal: AbortSignal.timeout(10000),
           });
+          let response = await requestRelease();
+          // Pawn's host cookie can expire between polls while the central
+          // ShadowOps ID session remains active. Renew once, then retry HEAD.
+          if (response.status === 401 && await refreshReleaseSession())
+            response = await requestRelease();
           const release = response.headers.get("X-Pawn-Action-Release");
           if (!response.ok || !releasePattern.test(release || "")) return;
           availableRelease = release === loadedRelease ? "" : release;
