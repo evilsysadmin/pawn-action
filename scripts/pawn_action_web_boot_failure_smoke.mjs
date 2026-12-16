@@ -106,13 +106,23 @@ try {
   const updatePage = await updates.newPage();
   const first = '1111111111111111';
   const next = '2222222222222222';
-  let served = first, current = next, navigations = 0;
+  let served = first, current = next, navigations = 0, authorized = false, renewals = 0;
   await updatePage.addInitScript(() => {
     window.Engine = class { startGame() { return Promise.resolve(); } };
   });
+  await updatePage.route('**/_shadowops/session-refresh.js', route => route.fulfill({
+    status: 200, contentType: 'text/javascript',
+    body: "window.__pawnActionRefreshSession=async()=>{await fetch('/test-renew',{method:'POST'});return 'ready';};",
+  }));
+  await updatePage.route('**/test-renew', route => {
+    renewals++; authorized = true;
+    return route.fulfill({status: 204});
+  });
   await updatePage.route('**/pawn-action-release-probe', async route => {
     if (route.request().method() === 'HEAD') {
-      return route.fulfill({ status: 200, headers: {'X-Pawn-Action-Release': current} });
+      return authorized
+        ? route.fulfill({status: 200, headers: {'X-Pawn-Action-Release': current}})
+        : route.fulfill({status: 401});
     }
     navigations++;
     return route.fulfill({status: 200, contentType: 'text/html', body: html,
@@ -122,6 +132,7 @@ try {
   await updatePage.evaluate(() => window.__pawnSlugGodotVisualReady());
   await updatePage.waitForSelector('#release-notice:not([hidden])');
   assert.equal(navigations, 1, 'never reload automatically');
+  assert.equal(renewals, 1, 'renew the expired host session exactly once');
   await updatePage.screenshot({path: outputDir + '/web-release-update.png'});
   await updatePage.getByRole('button', {name:'Más tarde'}).click();
   assert.equal(await updatePage.locator('#release-notice').isHidden(), true);
