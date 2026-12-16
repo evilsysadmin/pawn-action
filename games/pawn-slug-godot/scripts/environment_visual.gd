@@ -86,9 +86,11 @@ func _draw() -> void:
     # Sky, distant skyline and midground now live in real Parallax2D layers.
     # This node owns only world-locked ground/traversal/foreground dressing.
     _draw_ground()
+    # Non-colliding architecture must stay behind the walkable surfaces.
+    # In industrial_front_v1 the opening bunker overlaps a real service ledge.
+    _draw_map_architecture()
     _draw_platforms()
     _draw_obstacles()
-    _draw_map_architecture()
     _draw_platform_authored_dressing()
     _draw_foreground_props()
     _draw_foreground_story_props()
