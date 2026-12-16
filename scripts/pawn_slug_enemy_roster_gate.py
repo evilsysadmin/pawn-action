@@ -27,7 +27,7 @@ ALLOWED_SETPIECES = {"moving_platform", "bunker_turret", "reinforcement_wave", "
 REQUIRED_SETPIECE_TYPES = {"moving_platform", "bunker_turret", "reinforcement_wave", "convoy", "destructible_platform", "artillery_barrage"}
 ALLOWED_DRESSING_KINDS = {"crate", "barrel", "sandbags"}
 MIN_DRESSING = 10
-ALLOWED_STORY_PROP_KINDS = {"front_wreck", "harbor_lamp", "harbor_bollard", "alpine_tripod", "snowbank", "jungle_tree", "fallen_trunk", "jungle_hut", "jungle_ruin_pillar", "jungle_brazier", "jungle_fern_cluster", "industrial_bunker", "industrial_watch_post", "industrial_drain", "industrial_rubble_field"}
+ALLOWED_STORY_PROP_KINDS = {"front_wreck", "harbor_lamp", "harbor_bollard", "alpine_tripod", "snowbank", "jungle_tree", "fallen_trunk", "jungle_hut", "jungle_ruin_pillar", "jungle_brazier", "jungle_fern_cluster", "industrial_bunker", "industrial_watch_post", "industrial_drain", "industrial_pump_station", "industrial_rubble_field"}
 MIN_STORY_PROPS = 5
 # scripts/player.gd: 48x84 standing body; JUMP_SPEED 610 and GRAVITY 1550
 # give a ~120px apex and ~260px of flat range at MOVE_SPEED 330.
@@ -267,6 +267,12 @@ def validate_stage(stage: dict, stats: dict[str, dict[str, float]], stage_name: 
             top_y = float(prop.get("top_y", -1)); base_y = float(prop.get("base_y", floor_y))
             if not 0 <= top_y < base_y <= height:
                 errors.append(f"{stage_name}: industrial watch post has invalid vertical bounds")
+        elif kind == "industrial_pump_station":
+            w = float(prop.get("w", 0)); h = float(prop.get("h", 0))
+            if layer != "architecture" or not 90 <= w <= 160 or not 54 <= h <= 100:
+                errors.append(f"{stage_name}: industrial pump station has invalid layer or size")
+            if not (0 <= x and x + w <= width and 0 <= y - h and y <= height):
+                errors.append(f"{stage_name}: industrial pump station leaves world bounds")
         elif kind == "industrial_drain":
             radius = float(prop.get("radius", 0))
             if not 8 <= radius <= 48:
