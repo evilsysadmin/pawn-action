@@ -3,6 +3,10 @@ extends Node2D
 const EnemyVisual := preload("res://scripts/enemy_visual.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
 const BossVisual := preload("res://scripts/boss_visual.gd")
+const ExplosionVisual := preload("res://scripts/explosion_visual.gd")
+const ImpactVisual := preload("res://scripts/impact_visual.gd")
+const CasingVisual := preload("res://scripts/casing_visual.gd")
+const MuzzleVisual := preload("res://scripts/muzzle_visual.gd")
 const ExtractionVisual := preload("res://scripts/extraction_visual.gd")
 const EnvironmentVisual := preload("res://scripts/environment_visual.gd")
 const ParallaxLayerVisual := preload("res://scripts/parallax_layer_visual.gd")
@@ -85,7 +89,7 @@ const GRENADE_FRICTION := 0.72
 const GRENADE_RADIUS := 210.0
 const GRENADE_DAMAGE := 125
 const PANZER_BLAST_RADIUS := 152.0
-const EXPLOSION_VISUAL_SECONDS := 0.28
+const EXPLOSION_VISUAL_SECONDS := 0.82
 const MUZZLE_FLASH_SECONDS := 0.085
 const IMPACT_FX_SECONDS := 0.16
 const CAMERA_KICK_DECAY := 32.0
@@ -159,6 +163,7 @@ var enemy_projectiles: Array[Dictionary] = []
 var thrown_grenades: Array[Dictionary] = []
 var explosion_fx: Array[Dictionary] = []
 var muzzle_fx: Array[Dictionary] = []
+var _casings := CasingVisual.new()
 var impact_fx: Array[Dictionary] = []
 var enemies: Array[Dictionary] = []
 var enemy_visuals: Dictionary = {}
@@ -427,6 +432,9 @@ func _on_player_fired(origin: Vector2, direction: Vector2, shot: Dictionary) -> 
     combat_audio.play_weapon(weapon)
     _kick_camera_for_weapon(weapon, safe_direction)
     _add_muzzle_fx(origin, safe_direction, weapon)
+    # One case per actual trigger event, never per shotgun pellet.
+    if not _reduced_motion:
+        _casings.emit_case(origin, safe_direction, float(player.facing), weapon)
     for _pellet in range(pellets):
         var angle := randf_range(-spread, spread) if spread > 0.0 else 0.0
         var velocity := safe_direction.rotated(angle) * speed
@@ -492,6 +500,7 @@ func _on_player_died(_lives_remaining: int) -> void:
     _notify_parent("player-death")
 
 func _on_player_respawned(_current_hp: int, _max_hp: int, _lives_remaining: int) -> void:
+    _casings.clear()
     enemy_projectiles.clear()
     thrown_grenades.clear()
     for index in range(enemies.size()):
@@ -1328,6 +1337,7 @@ func _update_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     false,
+                    "concrete",
                 )
             projectiles.remove_at(index)
             continue
@@ -1341,6 +1351,7 @@ func _update_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     false,
+                    _impact_surface_at(position, false),
                 )
             projectiles.remove_at(index)
             continue
@@ -1379,6 +1390,7 @@ func _update_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     false,
+                    "metal",
                 )
                 boss["hp"] = maxi(0, int(boss["hp"]) - int(projectile["damage"]))
                 _sync_boss_visual()
@@ -2624,6 +2636,7 @@ func _update_enemy_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     true,
+                    _impact_surface_at(position, true),
                 )
             enemy_projectiles.remove_at(index)
             continue
@@ -2740,14 +2753,9 @@ func _add_muzzle_fx(origin: Vector2, direction: Vector2, weapon: String) -> void
     var safe_direction := direction.normalized()
     if safe_direction.length_squared() <= 0.001:
         safe_direction = Vector2.RIGHT
-    var duration := MUZZLE_FLASH_SECONDS
-    match weapon:
-        "machinegun":
-            duration = 0.060
-        "shotgun":
-            duration = 0.110
-        "panzerfaust":
-            duration = 0.145
+    var duration := MuzzleVisual.lifetime(weapon, _reduced_motion, MUZZLE_FLASH_SECONDS)
+    if muzzle_fx.size() >= MuzzleVisual.MAX_EFFECTS:
+        muzzle_fx.pop_front()
     muzzle_fx.append({
         "position": origin,
         "direction": safe_direction,
@@ -2756,19 +2764,46 @@ func _add_muzzle_fx(origin: Vector2, direction: Vector2, weapon: String) -> void
         "duration": duration,
     })
 
-func _add_impact_fx(position: Vector2, velocity: Vector2, weapon: String, hostile: bool) -> void:
+# Match the existing projectile geometry priority without changing collision.
+# Unknown or dynamic material stays neutral instead of inventing a surface.
+func _impact_surface_at(point: Vector2, hostile: bool) -> String:
+    if point.y >= _floor_y:
+        return "concrete" if String(_stage_manifest.get("theme", "")) == "night_front" else "dust"
+    for index in range(_platforms.size()):
+        if not _platforms[index].has_point(point):
+            continue
+        if index < _platform_specs.size():
+            return ImpactVisual.platform_surface(String(_platform_specs[index].get("material", "")))
+        return "neutral"
+    for index in range(_obstacles.size()):
+        var rect := _obstacles[index]
+        if not rect.has_point(point):
+            continue
+        if not hostile and _player_projectile_clears_low_cover(point, rect):
+            continue
+        if index < _obstacle_specs.size():
+            return ImpactVisual.obstacle_surface(String(_obstacle_specs[index].get("kind", "")))
+        return "neutral"
+    return "neutral"
+
+func _add_impact_fx(position: Vector2, velocity: Vector2, weapon: String, hostile: bool, surface: String = "neutral") -> void:
     combat_audio.play_impact(hostile)
     impact_fx.append({
         "position": position,
         "incoming": velocity.normalized(),
         "weapon": weapon,
         "hostile": hostile,
+        "surface": surface,
         "seed": randf_range(-1.0, 1.0),
         "age": 0.0,
         "duration": IMPACT_FX_SECONDS,
     })
 
 func _update_combat_fx(delta: float) -> void:
+    if _reduced_motion:
+        _casings.clear()
+    elif not _casings.is_empty():
+        _casings.advance(delta, _floor_y, _platforms, _obstacles, _dynamic_platform_rects(), _destructible_geometry_rects())
     for index in range(muzzle_fx.size() - 1, -1, -1):
         var effect := muzzle_fx[index]
         effect["age"] = float(effect["age"]) + delta
@@ -2788,6 +2823,7 @@ func _update_combat_fx(delta: float) -> void:
 func _draw() -> void:
     # Static scenery stays isolated in EnvironmentVisual. Runtime drawing is
     # reserved for readable pickups and short-lived combat feedback.
+    _casings.draw_cases(self)
     _draw_pickups()
     _draw_grenades()
     _draw_explosions()
@@ -2833,64 +2869,11 @@ func _draw_projectile(projectile: Dictionary, hostile: bool) -> void:
 
 func _draw_muzzle_flashes() -> void:
     for effect in muzzle_fx:
-        var position: Vector2 = effect["position"]
-        var direction: Vector2 = effect["direction"]
-        var weapon := String(effect["weapon"])
-        var phase := clampf(float(effect["age"]) / float(effect["duration"]), 0.0, 1.0)
-        var alpha := 1.0 - phase
-        var side := Vector2(-direction.y, direction.x)
-        var length := 30.0
-        var half_width := 8.0
-        match weapon:
-            "machinegun":
-                length = 38.0
-                half_width = 6.0
-            "shotgun":
-                length = 34.0
-                half_width = 14.0
-            "panzerfaust":
-                length = 46.0
-                half_width = 13.0
-        var inner := position + direction * 2.0
-        var tip := position + direction * length
-        var flare := PackedVector2Array([
-            inner + side * half_width,
-            tip,
-            inner - side * half_width,
-        ])
-        draw_colored_polygon(flare, Color(1.0, 0.66, 0.20, alpha * 0.72))
-        draw_line(position, position + direction * length * 0.82, Color(1.0, 0.94, 0.72, alpha), 3.0)
-        draw_circle(position + direction * 5.0, 5.0 + half_width * 0.18, Color(1.0, 0.88, 0.52, alpha * 0.72))
-        if weapon == "shotgun":
-            draw_line(position, tip + side * 9.0, Color(1.0, 0.72, 0.30, alpha * 0.45), 2.0)
-            draw_line(position, tip - side * 9.0, Color(1.0, 0.72, 0.30, alpha * 0.45), 2.0)
-        elif weapon == "panzerfaust":
-            draw_arc(position - direction * 5.0, 12.0 + phase * 7.0, 0.0, TAU, 18, Color(0.72, 0.68, 0.56, alpha * 0.34), 3.0)
+        MuzzleVisual.draw_effect(self, effect, _reduced_motion)
 
 func _draw_impacts() -> void:
     for effect in impact_fx:
-        var position: Vector2 = effect["position"]
-        var incoming: Vector2 = effect["incoming"]
-        var reverse := -incoming
-        if reverse.length_squared() <= 0.001:
-            reverse = Vector2.LEFT
-        var phase := clampf(float(effect["age"]) / float(effect["duration"]), 0.0, 1.0)
-        var alpha := 1.0 - phase
-        var hostile := bool(effect["hostile"])
-        var seed := float(effect["seed"])
-        var spark_color := Color("e7715f") if hostile else Color("f2c66d")
-        var core_color := Color("ffd8cf") if hostile else Color("fff1bf")
-        draw_circle(position, 6.0 * alpha + 1.5, Color(core_color.r, core_color.g, core_color.b, alpha * 0.48))
-        for spark_index in range(5):
-            var angle := lerpf(-0.82, 0.82, float(spark_index) / 4.0) + seed * 0.12
-            var ray := reverse.rotated(angle)
-            var length := (10.0 + float((spark_index * 7) % 9)) * alpha
-            draw_line(
-                position,
-                position + ray * length,
-                Color(spark_color.r, spark_color.g, spark_color.b, alpha * 0.82),
-                2.0,
-            )
+        ImpactVisual.draw_effect(self, effect, _reduced_motion)
 
 func _draw_pickups() -> void:
     for pickup in pickups:
@@ -2930,15 +2913,7 @@ func _draw_grenades() -> void:
 
 func _draw_explosions() -> void:
     for effect in explosion_fx:
-        var position: Vector2 = effect["position"]
-        var age := float(effect["age"])
-        var duration := float(effect["duration"])
-        var max_radius := float(effect["radius"])
-        var phase := clampf(age / duration, 0.0, 1.0)
-        var radius := lerpf(18.0, minf(max_radius, 92.0), phase)
-        var alpha := 1.0 - phase
-        draw_circle(position, radius * 0.48, Color(1.0, 0.42, 0.16, alpha * 0.28))
-        draw_arc(position, radius, 0.0, TAU, 32, Color(1.0, 0.72, 0.28, alpha * 0.75), 5.0)
+        ExplosionVisual.draw_effect(self, effect, _reduced_motion)
 
 func _kick_camera_for_weapon(weapon: String, direction: Vector2) -> void:
     var strength := 2.2

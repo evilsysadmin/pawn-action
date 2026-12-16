@@ -399,6 +399,82 @@ for (const label of ['60-pistol-jump-idle', '61-pistol-jump-apex', '62-pistol-ju
   captures.push({ label, path: outputDir + '/' + label + '.png', kind: 'matched-pistol-jump' });
 }
 
+// Real combat evidence, separately from sprite-motion proof. The existing
+// visual probe only equips the weapon and calms the starting lane; actual
+// keyboard input, projectiles, fuse and FX remain owned by Godot.
+async function captureCombatClip(label, key, eventType, holdMs, tailMs) {
+  const dir = `${outputDir}/combat-fx/${label}`;
+  await mkdir(dir, { recursive: true });
+  const session = await page.context().newCDPSession(page);
+  const frames = [];
+  const started = performance.now();
+  let lastFrameMs = -100;
+  let eventMs = null;
+  let before = 0;
+  let after = 0;
+  session.on('Page.screencastFrame', ({ data, sessionId }) => {
+    const ms = Math.round(performance.now() - started);
+    if (frames.length < 72 && ms - lastFrameMs >= 65) {
+      frames.push({ ms, png: Buffer.from(data, 'base64') });
+      lastFrameMs = ms;
+    }
+    void session.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+  });
+  const count = () => page.evaluate((type) =>
+    window.__pawnSlugCaptureEvents.filter(value => value === type).length, eventType);
+  before = await count();
+  try {
+    await session.send('Page.startScreencast', {
+      format: 'png', everyNthFrame: 1, maxWidth: 1280, maxHeight: 720,
+    });
+    await page.keyboard.down(key);
+    await page.waitForFunction(({ type, previous }) =>
+      window.__pawnSlugCaptureEvents.filter(value => value === type).length > previous,
+      { type: eventType, previous: before }, { timeout: 5000 });
+    eventMs = Math.round(performance.now() - started);
+    if (holdMs > 0) await page.waitForTimeout(holdMs);
+    await page.keyboard.up(key);
+    await page.waitForTimeout(tailMs);
+    after = await count();
+  } finally {
+    await page.keyboard.up(key).catch(() => {});
+    await session.send('Page.stopScreencast').catch(() => {});
+    await session.detach().catch(() => {});
+    const records = [];
+    for (let i = 0; i < frames.length; i += 1) {
+      const file = `frame-${String(i).padStart(3, '0')}.png`;
+      await writeFile(`${dir}/${file}`, frames[i].png);
+      records.push({ file, elapsedMs: frames[i].ms });
+    }
+    await writeFile(`${dir}/capture.json`, JSON.stringify({
+      source: 'chromium-cdp-compositor', label, eventType, eventMs,
+      before, after, frames: records,
+      reviewStatus: 'pending-human-visual-review',
+    }, null, 2) + '\n');
+  }
+  if (after <= before || frames.length < 5 ||
+      !frames.some(frame => frame.ms >= eventMs + Math.min(300, tailMs))) {
+    throw new Error(`Insufficient real combat frames/events for ${label}: ${frames.length}, ${before}->${after}`);
+  }
+  return { label, eventType, events: after - before, frames: frames.length, manifest: `combat-fx/${label}/capture.json` };
+}
+
+const combatFxProof = [];
+for (const weapon of ['shotgun', 'panzerfaust']) {
+  const combatStage = await loadStage(detailedStage, { weaponProbe: weapon, jumpProbe: true });
+  if (!(await page.evaluate(() => window.__pawnSlugCaptureEvents.includes('weapon-changed')))) {
+    throw new Error(`Combat FX probe did not equip ${weapon}`);
+  }
+  await combatStage.canvasLocator.click({ position: { x: combatStage.canvas.width / 2, y: combatStage.canvas.height / 2 } });
+  // Release immediately after the first real shot: a single discharge and tail.
+  combatFxProof.push(await captureCombatClip(weapon, 'z', 'player-fired', 0, weapon === 'panzerfaust' ? 2200 : 1500));
+  if (weapon === 'shotgun') {
+    // Capture full grenade flight, detonation and smoke without synchronous
+    // screenshot stalls. No direct explosion injection or fake gameplay event.
+    combatFxProof.push(await captureCombatClip('grenade', 'x', 'grenade-thrown', 0, 4200));
+  }
+}
+
 // Capture one representative traversal sector where the new industrial
 // ladder, pit mouth and stepping-route platforms share the same viewport.
 // This is a real Godot runtime frame; the probe only chooses the starting X.
@@ -442,6 +518,7 @@ await writeFile(
     jumpProof,
     matchedSmgProof,
     matchedPistolJumpProof,
+    combatFxProof,
     stageOverviews,
     captures,
   }, null, 2)}\n`,
