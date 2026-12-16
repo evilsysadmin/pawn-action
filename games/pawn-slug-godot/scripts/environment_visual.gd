@@ -13,6 +13,8 @@ var _theme := "night_front"
 var _platform_specs: Array[Dictionary] = []
 var _dressing_specs: Array[Dictionary] = []
 var _story_prop_specs: Array[Dictionary] = []
+const IndustrialAmbientVisual := preload("res://scripts/industrial_ambient_visual.gd")
+var _industrial_ambient: Node2D
 
 func configure(world_size: Vector2, floor_y: float, platforms: Array[Rect2], obstacles: Array[Rect2] = [], theme: String = "night_front", platform_specs: Array[Dictionary] = [], dressing_specs: Array[Dictionary] = [], story_prop_specs: Array[Dictionary] = [], obstacle_specs: Array[Dictionary] = []) -> void:
     _world_size = world_size
@@ -24,6 +26,15 @@ func configure(world_size: Vector2, floor_y: float, platforms: Array[Rect2], obs
     _platform_specs = platform_specs.duplicate(true)
     _dressing_specs = dressing_specs.duplicate(true)
     _story_prop_specs = story_prop_specs.duplicate(true)
+    if _industrial_ambient == null:
+        _industrial_ambient = IndustrialAmbientVisual.new()
+        _industrial_ambient.name = "IndustrialAmbient"
+        add_child(_industrial_ambient)
+    var reduced_motion := false
+    if OS.has_feature("web"):
+        var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+        reduced_motion = bridge != null and bool(bridge.prefersReducedMotion())
+    _industrial_ambient.configure(_story_prop_specs, _theme, reduced_motion)
     queue_redraw()
 
 func _ready() -> void:
@@ -1074,12 +1085,7 @@ func _draw_industrial_pump_station(spec: Dictionary) -> void:
     draw_circle(fan, radius + 3.0, shade)
     draw_circle(fan, radius, Color("344347"))
     draw_circle(fan, radius - 2.0, Color("192529"))
-    for blade in range(5):
-        var angle := float(blade) * TAU / 5.0 + 0.35
-        var root := fan + Vector2.from_angle(angle) * 3.0
-        var outer := fan + Vector2.from_angle(angle + 0.36) * (radius - 2.0)
-        var tip := fan + Vector2.from_angle(angle + 0.78) * (radius - 4.0)
-        draw_colored_polygon(PackedVector2Array([root, outer, tip]), edge)
+    # Fan blades are drawn by the small ambient child, not by the full map.
     draw_circle(fan, 3.0, steel)
     draw_arc(fan, radius + 1.0, 0.0, TAU, 24, edge, 1.0, true)
     # Service vent, pressure gauge and a valve handwheel on the return line.
