@@ -172,11 +172,18 @@ jobs:
           ./e2e/node_modules/.bin/playwright install --with-deps chromium
           python3 -m http.server 4179 --bind 127.0.0.1 --directory games/pawn-slug-godot/build/web > "$RUNNER_TEMP/pawn-action-server.log" 2>&1 &
           server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          ready=false
           for attempt in 1 2 3 4 5; do
-            if curl -fsS http://127.0.0.1:4179/index.html -o /dev/null; then break; fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+            if curl --max-time 1 -fsS http://127.0.0.1:4179/index.html -o /dev/null; then ready=true; break; fi
             sleep 1
           done
+          if [[ "$ready" != true ]] || ! kill -0 "$server_pid" 2>/dev/null; then
+            echo '::error::Pawn Action Web server did not become ready'
+            cat "$RUNNER_TEMP/pawn-action-server.log"
+            exit 1
+          fi
           node --check scripts/pawn_action_web_boot_failure_smoke.mjs
           PAWN_SLUG_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" node scripts/pawn_action_web_boot_failure_smoke.mjs
           PAWN_SLUG_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" PAWN_SLUG_CAPTURE_STAGES=industrial_front_v1 node scripts/pawn_slug_godot_pr_capture.mjs

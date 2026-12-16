@@ -31,8 +31,17 @@ func play_weapon(weapon: String) -> void:
     var pitch_jitter := 0.012 if weapon == "machinegun" else 0.018
     _play(key, 0.0, pitch_jitter)
 
-func play_impact(hostile: bool = false) -> void:
-    _play("impact", -6.0 if hostile else -3.0)
+# Route the same authored surface used by the impact visual. Unknown surfaces
+# retain the original sound; no new voice or additional sound per collision.
+static func impact_sound_key(surface: String) -> String:
+    match surface:
+        "metal", "wood", "concrete", "dust", "body":
+            return "impact:" + surface
+        _:
+            return "impact"
+
+func play_impact(hostile: bool = false, surface: String = "neutral") -> void:
+    _play(impact_sound_key(surface), -6.0 if hostile else -3.0)
 
 func play_explosion() -> void:
     _play("explosion", -1.0)
@@ -78,6 +87,14 @@ func _build_streams() -> void:
         0.250, 108.0, 35.0, 0.74, 0.96, 0.42, 0.08, 401
     )
     _streams["impact"] = _make_noise_tone(0.075, 980.0, 310.0, 0.72, 0.52, 503)
+    # Material-specific, short deterministic transients. Metal rings, wood
+    # cracks, stone/dust sound dry, and body hits use a lower blunt thump.
+    # Gains stay bounded so sustained machinegun fire does not drown gunshots.
+    _streams["impact:metal"] = _make_noise_tone(0.108, 1880.0, 1220.0, 0.34, 0.50, 509)
+    _streams["impact:wood"] = _make_noise_tone(0.069, 640.0, 230.0, 0.68, 0.53, 521)
+    _streams["impact:concrete"] = _make_noise_tone(0.082, 880.0, 390.0, 0.88, 0.48, 523)
+    _streams["impact:dust"] = _make_noise_tone(0.059, 390.0, 160.0, 0.94, 0.39, 541)
+    _streams["impact:body"] = _make_noise_tone(0.091, 220.0, 72.0, 0.36, 0.58, 547)
     _streams["explosion"] = _make_noise_tone(0.420, 76.0, 24.0, 0.78, 0.95, 601)
     _streams["pickup"] = _make_chirp(0.180, 520.0, 980.0, 0.46)
     _streams["hurt"] = _make_noise_tone(0.130, 145.0, 72.0, 0.55, 0.58, 709)

@@ -80,6 +80,9 @@ func _initialize() -> void:
         if _row(body) != ACTION_ROWS["idle"]:
             _fail(kind + " did not start on idle row")
             return
+        if enemy._health_bar_alpha() != 0.0:
+            _fail(kind + " shows unnecessary full-health bar")
+            return
 
         enemy.sync_state(0.0, 0.0, 1.0, true, 2, 2, 1.0)
         await process_frame
@@ -97,6 +100,32 @@ func _initialize() -> void:
         await process_frame
         if _row(body) != ACTION_ROWS["hurt"]:
             _fail(kind + " did not switch to hurt row")
+            return
+        # Advance only the cosmetic timer, not combat or sprite simulation.
+        enemy._update_health_bar(0.0)
+        if enemy._health_bar_alpha() != 1.0:
+            _fail(kind + " nonlethal hit did not reveal health")
+            return
+        enemy._update_health_bar(2.0)
+        if not is_equal_approx(enemy._health_bar_alpha(), 0.5):
+            _fail(kind + " health bar did not fade")
+            return
+        enemy._update_health_bar(0.5)
+        if enemy._health_bar_alpha() != 0.0:
+            _fail(kind + " health bar did not expire")
+            return
+        enemy.configure(kind, "machinegun", 62.0, 3, 3)
+        enemy.sync_state(0.0, 0.0, 1.0, false, 2, 3, 1.0)
+        enemy._update_health_bar(0.0)
+        enemy._update_health_bar(2.0)
+        enemy.sync_state(0.0, 0.0, 1.0, false, 1, 3, 1.0)
+        enemy._update_health_bar(0.0)
+        if enemy._health_bar_alpha() != 1.0:
+            _fail(kind + " subsequent hit did not refresh health reveal")
+            return
+        enemy.sync_state(0.0, 0.0, 1.0, false, 0, 3, 1.0)
+        if enemy._health_bar_alpha() != 0.0:
+            _fail(kind + " shows health after death")
             return
         enemy.queue_free()
         await process_frame
