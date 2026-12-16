@@ -15,6 +15,12 @@ var _dressing_specs: Array[Dictionary] = []
 var _story_prop_specs: Array[Dictionary] = []
 const IndustrialAmbientVisual := preload("res://scripts/industrial_ambient_visual.gd")
 var _industrial_ambient: Node2D
+const INDUSTRIAL_TEXTURES := {
+    "metal": "res://assets/generated/industrial/metal.png",
+    "concrete": "res://assets/generated/industrial/concrete.png",
+    "wood": "res://assets/generated/industrial/wood.png",
+}
+var _industrial_textures: Dictionary = {}
 
 func configure(world_size: Vector2, floor_y: float, platforms: Array[Rect2], obstacles: Array[Rect2] = [], theme: String = "night_front", platform_specs: Array[Dictionary] = [], dressing_specs: Array[Dictionary] = [], story_prop_specs: Array[Dictionary] = [], obstacle_specs: Array[Dictionary] = []) -> void:
     _world_size = world_size
@@ -23,6 +29,7 @@ func configure(world_size: Vector2, floor_y: float, platforms: Array[Rect2], obs
     _obstacles = obstacles.duplicate()
     _obstacle_specs = obstacle_specs.duplicate(true)
     _theme = theme
+    _load_industrial_textures()
     _platform_specs = platform_specs.duplicate(true)
     _dressing_specs = dressing_specs.duplicate(true)
     _story_prop_specs = story_prop_specs.duplicate(true)
@@ -36,6 +43,37 @@ func configure(world_size: Vector2, floor_y: float, platforms: Array[Rect2], obs
         reduced_motion = bridge != null and bool(bridge.prefersReducedMotion())
     _industrial_ambient.configure(_story_prop_specs, _theme, reduced_motion)
     queue_redraw()
+
+# Generated during build, imported into the same PCK as the level.
+# Local editor sessions without generated files keep the procedural baseline.
+func _load_industrial_textures() -> void:
+    _industrial_textures.clear()
+    if _theme != "night_front":
+        return
+    for material in INDUSTRIAL_TEXTURES:
+        var path: String = INDUSTRIAL_TEXTURES[material]
+        if ResourceLoader.exists(path):
+            var texture := load(path) as Texture2D
+            if texture != null:
+                _industrial_textures[material] = texture
+
+# Crop partial tiles, without stretching, so grain stays at world scale.
+func _draw_industrial_texture(rect: Rect2, material: String, strength: float = 1.0) -> void:
+    var texture := _industrial_textures.get(material) as Texture2D
+    if texture == null or rect.size.x <= 0.0 or rect.size.y <= 0.0:
+        return
+    var tile := texture.get_size()
+    if tile.x <= 0.0 or tile.y <= 0.0:
+        return
+    var y := 0.0
+    while y < rect.size.y:
+        var h := minf(tile.y, rect.size.y - y)
+        var x := 0.0
+        while x < rect.size.x:
+            var width := minf(tile.x, rect.size.x - x)
+            draw_texture_rect_region(texture, Rect2(rect.position + Vector2(x, y), Vector2(width, h)), Rect2(0.0, 0.0, width, h), Color(1.0, 1.0, 1.0, strength))
+            x += width
+        y += h
 
 func _ready() -> void:
     queue_redraw()
@@ -193,6 +231,7 @@ func _draw_ground() -> void:
 
     if _theme == "night_front":
         _draw_industrial_ground_panels(edge)
+        _draw_industrial_texture(Rect2(0.0, _floor_y + 24.0, _world_size.x, maxf(0.0, _world_size.y - _floor_y - 24.0)), "concrete", 0.8)
     _draw_ground_texture(edge)
 
 # Industrial foreground pass. Every detail is paint inside the original
@@ -354,6 +393,9 @@ func _draw_platforms() -> void:
         _draw_platform_material_texture(platform, material, index)
         if _theme == "night_front" and material == "metal":
             _draw_industrial_platform_panels(platform, trim, index)
+        if _theme == "night_front":
+            var texture_material := "concrete" if material == "stone" else material
+            _draw_industrial_texture(platform.grow(-5.0), texture_material, 0.85)
 
         var support_y := platform.end.y
         var left_support_x := platform.position.x + 20.0
@@ -975,6 +1017,7 @@ func _draw_industrial_bunker(spec: Dictionary) -> void:
     var h := float(spec.get("h", 142.0))
     var bunker := Rect2(x, y, w, h)
     draw_rect(bunker, Color(0.115, 0.125, 0.125, 0.96), true)
+    _draw_industrial_texture(bunker.grow(-5.0), "concrete", 0.7)
     # Recessed concrete courses and water streaks; retain dark architecture
     # behind the brighter traversal edges and characters.
     if w >= 100.0 and h >= 80.0:
