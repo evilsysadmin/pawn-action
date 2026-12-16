@@ -11,6 +11,105 @@ var _fire_flash := 0.0
 var _destroyed := false
 var _warning := false
 var _elapsed := 0.0
+const MAX_FRAGMENTS := 24
+const FRAGMENT_SECONDS := 0.65
+var _fragments: Array[Dictionary] = []
+var _impact_serial := 0
+
+# Only live damage calls this. Rehydration uses the state setters and does
+# not replay a historical impact or allocate transient debris.
+func pulse_damage(strength: float, lethal: bool) -> void:
+    if strength <= 0.0:
+        return
+    _impact_serial += 1
+    var count := 14 if lethal else clampi(int(ceil(strength * 16.0)), 3, 8)
+    var center := Vector2(0.0, 0.0 if _kind == "destructible_platform" else -_size.y * 0.55)
+    for i in range(count):
+        if _fragments.size() >= MAX_FRAGMENTS:
+            _fragments.pop_front()
+        # Deterministic cosmetic variation; never consume gameplay RNG.
+        var phase := float(_impact_serial * 11 + i * 7)
+        var velocity := Vector2(sin(phase) * (75.0 + strength * 100.0), -40.0 - absf(cos(phase)) * 100.0)
+        _fragments.append({
+            "origin": center + Vector2(sin(phase * 2.1) * _size.x * 0.35, cos(phase) * minf(12.0, _size.y * 0.22)),
+            "velocity": velocity,
+            "age": 0.0,
+            "size": 2.5 + float(i % 4) * 1.5,
+            "spin": phase,
+        })
+    queue_redraw()
+
+func _advance_damage_fx(delta: float) -> void:
+    if _fragments.is_empty():
+        return
+    for i in range(_fragments.size() - 1, -1, -1):
+        var fragment := _fragments[i]
+        fragment["age"] = float(fragment["age"]) + delta
+        if float(fragment["age"]) >= FRAGMENT_SECONDS:
+            _fragments.remove_at(i)
+    queue_redraw()
+
+func _draw_damage_fx() -> void:
+    var wood := _kind == "destructible_barricade" and _theme in ["night_front", "jungle_storm"]
+    var material := Color("bd9560") if wood else Color("8a999b")
+    for fragment in _fragments:
+        var age := float(fragment["age"])
+        var fade := 1.0 - age / FRAGMENT_SECONDS
+        var position_at_age: Vector2 = Vector2(fragment["origin"]) + Vector2(fragment["velocity"]) * age + Vector2(0.0, 190.0 * age * age)
+        var radius := float(fragment["size"])
+        var axis := Vector2.from_angle(float(fragment["spin"]) + age * 10.0)
+        var color := Color(material, fade)
+        draw_line(position_at_age - axis * radius, position_at_age + axis * radius, color, 2.0 if wood else 3.0, true)
+        if age < 0.12 and not wood:
+            draw_line(position_at_age, position_at_age - Vector2(fragment["velocity"]) * 0.035, Color(1.0, 0.71, 0.32, fade), 1.5, true)
+
+# Permanent scars use only authored size, kind, theme and current HP.
+# No random or transient state needs to be serialized.
+func _draw_damage_scars(rect: Rect2, metallic: bool) -> void:
+    var damage := 1.0 - _health_ratio
+    if damage <= 0.0:
+        return
+    var count := clampi(int(ceil(damage * 12.0)), 1, 12)
+    var dark := Color("151819") if metallic else Color("211913")
+    var edge := Color("75878a") if metallic else Color("b18c57")
+    for i in range(count):
+        var phase := float(i * 19 + 5)
+        var center := rect.position + rect.size * Vector2(0.16 + 0.68 * absf(sin(phase)), 0.20 + 0.60 * absf(cos(phase * 0.73)))
+        var radius := minf(3.0 + damage * 4.0, rect.size.y * 0.13)
+        draw_circle(center, radius, Color(dark, 0.88))
+        draw_arc(center, radius + 1.5, 0.15, 2.7, 8, Color(edge, 0.66), 1.5, true)
+        if damage > 0.55:
+            var tip := center + Vector2(sin(phase * 0.6) * rect.size.x * 0.07, rect.size.y * 0.12)
+            draw_line(center, tip, Color(dark, 0.9), 2.0, true)
+
+func _draw_rubble(body: Color, trim: Color) -> void:
+    var half_width := _size.x * 0.5
+    var height := _size.y
+    # Ground structures leave a broken silhouette; airborne platforms
+    # retain only discontinuous end stubs, never a fake walkable span.
+    if _kind == "destructible_platform":
+        for side in [-1.0, 1.0]:
+            var start := Vector2(side * half_width * 0.92, height * 0.06)
+            var tip := Vector2(side * half_width * 0.66, height * 0.45)
+            draw_line(start, tip, body, 6.0, true)
+            draw_line(start, tip + Vector2(0.0, 3.0), Color(trim, 0.7), 2.0, true)
+        return
+    for i in range(9):
+        var phase := float(i * 13 + 3)
+        var x := -half_width * 0.88 + float(i) * half_width * 0.22
+        var span := minf(18.0, _size.x * 0.09)
+        var top := -minf(height * 0.32, 7.0 + absf(sin(phase)) * height * 0.20)
+        var points := PackedVector2Array([Vector2(x - span, 0.0), Vector2(x - span * 0.65, top), Vector2(x + span * 0.45, top * 0.72), Vector2(x + span, 0.0)])
+        draw_colored_polygon(points, body.lightened(float(i % 3) * 0.07))
+        draw_line(points[1], points[2], Color(trim, 0.55), 1.5, true)
+
+func _draw_residual_smoke() -> void:
+    if _kind != "bunker_turret" or _health_ratio > 0.35:
+        return
+    for i in range(3):
+        var t := fposmod(_elapsed * 0.45 + float(i) / 3.0, 1.0)
+        var center := Vector2(_size.x * 0.22 + sin(t * 3.0 + float(i)) * 9.0, -_size.y * (0.62 if _destroyed else 1.0) - t * 38.0)
+        draw_circle(center, 7.0 + t * 9.0, Color(0.22, 0.24, 0.23, sin(t * PI) * 0.23))
 
 func configure(kind: String, size: Vector2, theme: String) -> void:
     _kind = kind
@@ -36,9 +135,10 @@ func set_warning(value: bool) -> void:
 
 func _process(delta: float) -> void:
     _elapsed += delta
+    _advance_damage_fx(delta)
     if _fire_flash > 0.0:
         _fire_flash = maxf(0.0, _fire_flash - delta)
-    if _fire_flash > 0.0 or _warning or _kind in ["waterfall", "artillery_barrage"]:
+    if _fire_flash > 0.0 or _warning or _kind in ["waterfall", "artillery_barrage"] or (_kind == "bunker_turret" and _health_ratio <= 0.35):
         queue_redraw()
 
 func _draw() -> void:
@@ -61,6 +161,8 @@ func _draw() -> void:
             _draw_destructible_platform()
         "artillery_barrage":
             _draw_artillery_barrage()
+    _draw_residual_smoke()
+    _draw_damage_fx()
 
 func _theme_trim() -> Color:
     match _theme:
@@ -114,7 +216,10 @@ func _draw_bunker_turret() -> void:
     var damage := 1.0 - _health_ratio
     var body := Color("30373a").lerp(Color("1c2021"), damage * 0.55)
     if _destroyed:
-        body = Color("202325")
+        _draw_rubble(Color("202325"), _theme_trim())
+        # Broken, lowered turret wreck rather than an intact firing slit.
+        draw_line(Vector2(-w * 0.33, -h * 0.21), Vector2(w * 0.22, -h * 0.36), Color("343c3e"), 12.0, true)
+        return
     var body_rect := Rect2(Vector2(-w * 0.5, -h), Vector2(w, h))
     draw_rect(body_rect, body, true)
     draw_rect(body_rect, _theme_trim(), false, 2.0)
@@ -151,13 +256,11 @@ func _draw_bunker_turret() -> void:
         Color("657176"),
         2.0,
     )
+    _draw_damage_scars(body_rect.grow(-5.0), true)
     if _fire_flash > 0.0 and not _destroyed:
         var muzzle := Vector2(-w * 0.66, -h * 0.67)
         draw_circle(muzzle, 12.0, Color(1.0, 0.68, 0.18, 0.72))
         draw_circle(muzzle + Vector2(-8.0, 0.0), 6.0, Color(1.0, 0.88, 0.45, 0.88))
-    if _destroyed:
-        draw_line(Vector2(-w * 0.34, -h * 0.82), Vector2(w * 0.28, -h * 0.18), Color(0.08, 0.08, 0.08, 0.80), 6.0)
-        draw_line(Vector2(w * 0.18, -h * 0.88), Vector2(-w * 0.20, -h * 0.20), Color(0.08, 0.08, 0.08, 0.70), 4.0)
 
 func _draw_convoy() -> void:
     var w := _size.x
@@ -293,8 +396,7 @@ func _draw_destructible_barricade() -> void:
         body = Color("4b3a26").lerp(Color("2b291f"), damage * 0.55)
 
     if _destroyed:
-        draw_line(Vector2(-w * 0.44, 0.0), Vector2(w * 0.20, -h * 0.26), body, 12.0)
-        draw_line(Vector2(-w * 0.12, 0.0), Vector2(w * 0.42, -h * 0.18), trim, 4.0)
+        _draw_rubble(body, trim)
         return
 
     draw_rect(Rect2(Vector2(-w * 0.5, -h), Vector2(w, h)), body, true)
@@ -325,6 +427,8 @@ func _draw_destructible_barricade() -> void:
             2.5,
         )
 
+    _draw_damage_scars(Rect2(Vector2(-w * 0.5, -h), _size).grow(-4.0), _theme in ["harbor_dusk", "alpine_night"])
+
 func _draw_artillery_barrage() -> void:
     if not _warning:
         return
@@ -353,8 +457,7 @@ func _draw_destructible_platform() -> void:
     body = body.lerp(Color("232425"), damage * 0.48)
 
     if _destroyed:
-        draw_line(Vector2(-w * 0.46, 0.0), Vector2(-w * 0.08, -h * 0.24), body, 8.0)
-        draw_line(Vector2(w * 0.04, -h * 0.12), Vector2(w * 0.40, h * 0.06), trim, 5.0)
+        _draw_rubble(body, trim)
         return
 
     var rect := Rect2(Vector2(-w * 0.5, -h * 0.5), Vector2(w, h))
@@ -383,3 +486,5 @@ func _draw_destructible_platform() -> void:
             Color(fracture.r, fracture.g, fracture.b, minf(0.88, fracture.a + 0.12)),
             2.0,
         )
+
+    _draw_damage_scars(rect.grow(-3.0), _theme in ["harbor_dusk", "alpine_night"])
