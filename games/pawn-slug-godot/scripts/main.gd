@@ -5,6 +5,7 @@ const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
 const BossVisual := preload("res://scripts/boss_visual.gd")
 const ExplosionVisual := preload("res://scripts/explosion_visual.gd")
 const ImpactVisual := preload("res://scripts/impact_visual.gd")
+const CasingVisual := preload("res://scripts/casing_visual.gd")
 const ExtractionVisual := preload("res://scripts/extraction_visual.gd")
 const EnvironmentVisual := preload("res://scripts/environment_visual.gd")
 const ParallaxLayerVisual := preload("res://scripts/parallax_layer_visual.gd")
@@ -161,6 +162,7 @@ var enemy_projectiles: Array[Dictionary] = []
 var thrown_grenades: Array[Dictionary] = []
 var explosion_fx: Array[Dictionary] = []
 var muzzle_fx: Array[Dictionary] = []
+var _casings := CasingVisual.new()
 var impact_fx: Array[Dictionary] = []
 var enemies: Array[Dictionary] = []
 var enemy_visuals: Dictionary = {}
@@ -429,6 +431,9 @@ func _on_player_fired(origin: Vector2, direction: Vector2, shot: Dictionary) -> 
     combat_audio.play_weapon(weapon)
     _kick_camera_for_weapon(weapon, safe_direction)
     _add_muzzle_fx(origin, safe_direction, weapon)
+    # One case per actual trigger event, never per shotgun pellet.
+    if not _reduced_motion:
+        _casings.emit_case(origin, safe_direction, float(player.facing), weapon)
     for _pellet in range(pellets):
         var angle := randf_range(-spread, spread) if spread > 0.0 else 0.0
         var velocity := safe_direction.rotated(angle) * speed
@@ -494,6 +499,7 @@ func _on_player_died(_lives_remaining: int) -> void:
     _notify_parent("player-death")
 
 func _on_player_respawned(_current_hp: int, _max_hp: int, _lives_remaining: int) -> void:
+    _casings.clear()
     enemy_projectiles.clear()
     thrown_grenades.clear()
     for index in range(enemies.size()):
@@ -2798,6 +2804,10 @@ func _add_impact_fx(position: Vector2, velocity: Vector2, weapon: String, hostil
     })
 
 func _update_combat_fx(delta: float) -> void:
+    if _reduced_motion:
+        _casings.clear()
+    elif not _casings.is_empty():
+        _casings.advance(delta, _floor_y, _platforms, _obstacles, _dynamic_platform_rects(), _destructible_geometry_rects())
     for index in range(muzzle_fx.size() - 1, -1, -1):
         var effect := muzzle_fx[index]
         effect["age"] = float(effect["age"]) + delta
@@ -2817,6 +2827,7 @@ func _update_combat_fx(delta: float) -> void:
 func _draw() -> void:
     # Static scenery stays isolated in EnvironmentVisual. Runtime drawing is
     # reserved for readable pickups and short-lived combat feedback.
+    _casings.draw_cases(self)
     _draw_pickups()
     _draw_grenades()
     _draw_explosions()
