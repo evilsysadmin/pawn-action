@@ -4,6 +4,7 @@ const EnemyVisual := preload("res://scripts/enemy_visual.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
 const BossVisual := preload("res://scripts/boss_visual.gd")
 const ExplosionVisual := preload("res://scripts/explosion_visual.gd")
+const ImpactVisual := preload("res://scripts/impact_visual.gd")
 const ExtractionVisual := preload("res://scripts/extraction_visual.gd")
 const EnvironmentVisual := preload("res://scripts/environment_visual.gd")
 const ParallaxLayerVisual := preload("res://scripts/parallax_layer_visual.gd")
@@ -1329,6 +1330,7 @@ func _update_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     false,
+                    "concrete",
                 )
             projectiles.remove_at(index)
             continue
@@ -1342,6 +1344,7 @@ func _update_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     false,
+                    _impact_surface_at(position, false),
                 )
             projectiles.remove_at(index)
             continue
@@ -1380,6 +1383,7 @@ func _update_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     false,
+                    "metal",
                 )
                 boss["hp"] = maxi(0, int(boss["hp"]) - int(projectile["damage"]))
                 _sync_boss_visual()
@@ -2625,6 +2629,7 @@ func _update_enemy_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     true,
+                    _impact_surface_at(position, true),
                 )
             enemy_projectiles.remove_at(index)
             continue
@@ -2757,13 +2762,36 @@ func _add_muzzle_fx(origin: Vector2, direction: Vector2, weapon: String) -> void
         "duration": duration,
     })
 
-func _add_impact_fx(position: Vector2, velocity: Vector2, weapon: String, hostile: bool) -> void:
+# Match the existing projectile geometry priority without changing collision.
+# Unknown or dynamic material stays neutral instead of inventing a surface.
+func _impact_surface_at(point: Vector2, hostile: bool) -> String:
+    if point.y >= _floor_y:
+        return "concrete" if String(_stage_manifest.get("theme", "")) == "night_front" else "dust"
+    for index in range(_platforms.size()):
+        if not _platforms[index].has_point(point):
+            continue
+        if index < _platform_specs.size():
+            return ImpactVisual.platform_surface(String(_platform_specs[index].get("material", "")))
+        return "neutral"
+    for index in range(_obstacles.size()):
+        var rect := _obstacles[index]
+        if not rect.has_point(point):
+            continue
+        if not hostile and _player_projectile_clears_low_cover(point, rect):
+            continue
+        if index < _obstacle_specs.size():
+            return ImpactVisual.obstacle_surface(String(_obstacle_specs[index].get("kind", "")))
+        return "neutral"
+    return "neutral"
+
+func _add_impact_fx(position: Vector2, velocity: Vector2, weapon: String, hostile: bool, surface: String = "neutral") -> void:
     combat_audio.play_impact(hostile)
     impact_fx.append({
         "position": position,
         "incoming": velocity.normalized(),
         "weapon": weapon,
         "hostile": hostile,
+        "surface": surface,
         "seed": randf_range(-1.0, 1.0),
         "age": 0.0,
         "duration": IMPACT_FX_SECONDS,
@@ -2870,28 +2898,7 @@ func _draw_muzzle_flashes() -> void:
 
 func _draw_impacts() -> void:
     for effect in impact_fx:
-        var position: Vector2 = effect["position"]
-        var incoming: Vector2 = effect["incoming"]
-        var reverse := -incoming
-        if reverse.length_squared() <= 0.001:
-            reverse = Vector2.LEFT
-        var phase := clampf(float(effect["age"]) / float(effect["duration"]), 0.0, 1.0)
-        var alpha := 1.0 - phase
-        var hostile := bool(effect["hostile"])
-        var seed := float(effect["seed"])
-        var spark_color := Color("e7715f") if hostile else Color("f2c66d")
-        var core_color := Color("ffd8cf") if hostile else Color("fff1bf")
-        draw_circle(position, 6.0 * alpha + 1.5, Color(core_color.r, core_color.g, core_color.b, alpha * 0.48))
-        for spark_index in range(5):
-            var angle := lerpf(-0.82, 0.82, float(spark_index) / 4.0) + seed * 0.12
-            var ray := reverse.rotated(angle)
-            var length := (10.0 + float((spark_index * 7) % 9)) * alpha
-            draw_line(
-                position,
-                position + ray * length,
-                Color(spark_color.r, spark_color.g, spark_color.b, alpha * 0.82),
-                2.0,
-            )
+        ImpactVisual.draw_effect(self, effect, _reduced_motion)
 
 func _draw_pickups() -> void:
     for pickup in pickups:
