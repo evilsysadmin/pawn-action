@@ -55,7 +55,29 @@ try {
   await page.setViewportSize({ width: 915, height: 412 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: output + '/front-menu-landscape.png' });
-  console.log('Pawn Action Web menu: real boot, play, pause, return, responsive capture');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(200);
+  const key = 'pawn-action:mission:v1:industrial_front_v1';
+  const original = await page.evaluate(k => sessionStorage.getItem(k), key);
+  if (!original) throw new Error('Missing active save at menu');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: output + '/front-menu-new-game-confirm.png' });
+  // Cancel is deliberately focused first; Enter must not delete progress.
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  if (await page.evaluate(k => sessionStorage.getItem(k), key) !== original) throw new Error('Cancel modified mission snapshot');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  const readyBefore = await eventCount('ready');
+  const restoredBefore = await eventCount('mission-restored');
+  await page.keyboard.press('Enter');
+  await waitEvent('ready', readyBefore);
+  if (await eventCount('mission-restored') !== restoredBefore) throw new Error('New game restored old mission');
+  if (page.url() !== url.href) throw new Error('New game reloaded host');
+  console.log('Pawn Action Web menu: real boot, play, pause, return, responsive capture, cancel-safe new game');
 } finally {
   await browser.close();
 }
