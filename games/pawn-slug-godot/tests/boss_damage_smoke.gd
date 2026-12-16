@@ -49,6 +49,40 @@ func _capture_enemy_health(capture_dir: String) -> void:
         _expect(image.save_png(capture_dir.path_join("native-enemy-health-context.png")) == OK, "Save contextual enemy health gallery")
     scene.free()
 
+func _draw_blast_gallery(canvas: Node2D) -> void:
+    var blast = preload("res://scripts/explosion_visual.gd")
+    var ages := [0.05, 0.18, 0.41, 0.63]
+    for row in range(2):
+        for column in range(ages.size()):
+            var center := Vector2(160.0 + 320.0 * column, 215.0 + 340.0 * row)
+            blast.draw_effect(canvas, {"position": center, "age": ages[column], "duration": 0.82, "radius": 120.0}, row == 1)
+
+# Existing native render job; samples use the actual production draw function.
+func _capture_explosion_stages(capture_dir: String) -> void:
+    var scene := Node2D.new()
+    root.add_child(scene)
+    var backdrop := ColorRect.new()
+    backdrop.size = Vector2(1280.0, 720.0)
+    backdrop.color = Color("192226")
+    scene.add_child(backdrop)
+    var canvas := Node2D.new()
+    canvas.draw.connect(_draw_blast_gallery.bind(canvas))
+    scene.add_child(canvas)
+    var titles := ["DESTELLO", "FUEGO", "HUMO", "BRASAS"]
+    for row in range(2):
+        for column in range(titles.size()):
+            var label := Label.new()
+            label.text = titles[column] + (" · REDUCIDO" if row == 1 else "")
+            label.position = Vector2(45.0 + 320.0 * column, 35.0 + 340.0 * row)
+            label.add_theme_font_size_override("font_size", 20)
+            scene.add_child(label)
+    await RenderingServer.frame_post_draw
+    var image := root.get_texture().get_image()
+    _expect(image != null and not image.is_empty(), "Rendered explosion evidence available")
+    if image != null and not image.is_empty():
+        _expect(image.save_png(capture_dir.path_join("native-explosion-stages.png")) == OK, "Save explosion visual stages")
+    scene.free()
+
 func _run() -> void:
     var gallery := Node2D.new()
     root.add_child(gallery)
@@ -105,5 +139,6 @@ func _run() -> void:
     gallery.free()
     if not capture_dir.is_empty():
         await _capture_enemy_health(capture_dir)
+        await _capture_explosion_stages(capture_dir)
     print("PANZER_ROOK_DAMAGE_SMOKE failures=", failures)
     quit(1 if failures else 0)
