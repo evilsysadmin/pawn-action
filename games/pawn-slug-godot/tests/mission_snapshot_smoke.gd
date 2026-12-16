@@ -56,6 +56,29 @@ func _expect_combat_hud(runtime: Node) -> void:
     runtime.player.arsenal["machinegun"]["ammo"] = original_ammo
     runtime.player.weapon = original_weapon
     hud._refresh(true)
+    _expect(not hud._pickup_panel.visible, "weapon selection and HUD refresh never fabricate a pickup")
+    # Exercise the actual world collection path with an isolated grenade.
+    var original_pickups: Array = runtime.pickups.duplicate(true)
+    var original_grenades: int = runtime.player.grenades
+    runtime.pickups.clear()
+    runtime.pickups.append({"type": "grenade", "x": runtime.player.global_position.x,
+        "y": runtime.player.global_position.y, "taken": false})
+    runtime._update_pickups()
+    _expect(runtime.player.grenades == original_grenades + 3 and runtime.pickups[0]["taken"], "real grenade collected")
+    _expect(hud._pickup_panel.visible and hud._pickup_label.text == "+3 GRANADAS", "pickup reports real grant")
+    hud._advance_pickup_notice(1.50)
+    _expect(is_equal_approx(hud._pickup_panel.modulate.a, 0.5), "pickup notice fades")
+    hud._advance_pickup_notice(0.30)
+    runtime._update_pickups()
+    _expect(not hud._pickup_panel.visible, "already taken pickup does not replay notice")
+    runtime.pickups.assign(original_pickups)
+    runtime.player.grenades = original_grenades
+    hud.show_pickup("medkit", 0)
+    _expect(hud._pickup_label.text == "SALUD COMPLETA", "full-health medkit never claims HP gain")
+    hud.show_pickup("machinegun", 180)
+    _expect(hud._pickup_label.text == "+180 MUNICIÓN · AMETRALLADORA", "latest ammo pickup replaces earlier notice")
+    hud._advance_pickup_notice(2.0)
+    hud._refresh(true)
 
 func _run() -> void:
     var scene: PackedScene = load("res://main.tscn")
