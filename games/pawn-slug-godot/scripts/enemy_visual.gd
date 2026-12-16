@@ -62,6 +62,11 @@ var moving := false
 var movement_speed_scale := 1.0
 var dead := false
 var _last_hp := 1
+# Health bars are cosmetic, revealed by actual nonlethal damage only.
+const HEALTH_REVEAL_SECONDS := 2.2
+const HEALTH_FADE_SECONDS := 0.4
+var _health_bar_observed_hp := -1
+var _health_bar_remaining := 0.0
 var _frame_time := 0.0
 var _frame := 0
 var _fire_flash := 0.0
@@ -100,6 +105,8 @@ func configure(kind: String, weapon_id: String, height: float, current_hp: int, 
     hp = current_hp
     max_hp = maxi(1, total_hp)
     _last_hp = hp
+    _health_bar_observed_hp = hp
+    _health_bar_remaining = 0.0
     if is_node_ready():
         _apply_type()
         _apply_weapon()
@@ -186,6 +193,7 @@ func _process(delta: float) -> void:
     if dead:
         return
     _visual_time += delta
+    _update_health_bar(delta)
     _fire_flash = maxf(0.0, _fire_flash - delta)
     _surprise_remaining = maxf(0.0, _surprise_remaining - delta)
     if _muzzle_flash != null:
@@ -206,6 +214,21 @@ func _process(delta: float) -> void:
         _frame = 0
         _frame_time = 0.0
     _apply_body_frame()
+
+func _update_health_bar(delta: float) -> void:
+    var was_visible := _health_bar_remaining > 0.0
+    if _health_bar_observed_hp >= 0 and hp > 0 and hp < _health_bar_observed_hp:
+        _health_bar_remaining = HEALTH_REVEAL_SECONDS
+    else:
+        _health_bar_remaining = maxf(0.0, _health_bar_remaining - delta)
+    _health_bar_observed_hp = hp
+    if was_visible or _health_bar_remaining > 0.0:
+        queue_redraw()
+
+func _health_bar_alpha() -> float:
+    if dead or hp <= 0 or hp >= max_hp:
+        return 0.0
+    return clampf(_health_bar_remaining / HEALTH_FADE_SECONDS, 0.0, 1.0)
 
 func _build_nodes() -> void:
     _facing_root = Node2D.new()
@@ -647,13 +670,18 @@ func _draw() -> void:
         _draw_bishop()
     elif enemy_type in ["queen", "grenadier", "scout", "commando", "shield"]:
         _draw_variant_backdrop()
-    if hp <= 0:
+    var bar_alpha := _health_bar_alpha()
+    if bar_alpha <= 0.0:
         return
-    var hp_width := maxf(44.0, visual_height * 0.72)
+    var hp_width := maxf(36.0, visual_height * 0.62)
     var hp_ratio := clampf(float(hp) / float(max_hp), 0.0, 1.0)
-    var bar_y := -visual_height - 28.0
-    draw_rect(Rect2(Vector2(-hp_width * 0.5, bar_y), Vector2(hp_width, 6.0)), Color("2f3438"), true)
-    draw_rect(Rect2(Vector2(-hp_width * 0.5, bar_y), Vector2(hp_width * hp_ratio, 6.0)), Color("c7634e"), true)
+    var bar_y := -visual_height - 22.0
+    var origin := Vector2(-hp_width * 0.5, bar_y)
+    draw_rect(Rect2(origin - Vector2(1.0, 1.0), Vector2(hp_width + 2.0, 6.0)), Color(0.05, 0.07, 0.08, 0.90 * bar_alpha))
+    draw_rect(Rect2(origin, Vector2(hp_width, 4.0)), Color(0.24, 0.28, 0.29, bar_alpha))
+    var fill := Color("e77761") if hp_ratio <= 0.35 else Color("d7b478")
+    fill.a = bar_alpha
+    draw_rect(Rect2(origin, Vector2(hp_width * hp_ratio, 4.0)), fill)
 
 func _draw_variant_backdrop() -> void:
     var h := visual_height
