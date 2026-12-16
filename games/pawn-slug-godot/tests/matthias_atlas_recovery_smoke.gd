@@ -61,15 +61,15 @@ func _run() -> void:
     # fallback ownership instead of remaining invisible forever.
     art._background_full_queue.clear()
     art._background_full_queue.append("shotgun")
-    art._settle_bootstrap_request("machinegun", "full-v9", false)
+    art._settle_bootstrap_request("machinegun", "full-v6", false)
     await process_frame
     await process_frame
     _expect(
-        art.background_requests.has("shotgun:full-v9"),
+        art.background_requests.has("shotgun:full-v6"),
         "background queue continues after SMG full-bank exhaustion",
     )
     _expect(
-        art.foreground_requests.count("machinegun:full-v9") == 1,
+        art.foreground_requests.count("machinegun:full-v6") == 1,
         "selected SMG gets exactly one foreground recovery request",
     )
     _expect(not art._body.visible and not art.body_ready(),
@@ -114,7 +114,7 @@ func _run() -> void:
     stale._atlas_request_layout = "run12-v22"
     stale.set_weapon("machinegun")
     _expect(old_request.is_queued_for_deletion(), "stale pistol request cancelled immediately")
-    _expect(stale.foreground_requests.count("machinegun:full-v9") == 1,
+    _expect(stale.foreground_requests.count("machinegun:full-v6") == 1,
         "SMG full bank takes over foreground slot immediately")
     _expect(stale._atlas_request_weapon == "machinegun",
         "request ownership follows the selected weapon, not the old pistol")
@@ -141,7 +141,7 @@ func _run() -> void:
             HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray()
         )
         await process_frame
-        _expect(pending.foreground_requests.count("machinegun:full-v9") == 1,
+        _expect(pending.foreground_requests.count("machinegun:full-v6") == 1,
             optional_layout + " completion resumes the waiting selected weapon")
         _expect(pending._atlas_request_weapon == "machinegun",
             "optional completion does not reinstall stale pistol bank")
@@ -160,7 +160,7 @@ func _run() -> void:
     _expect(degraded.foreground_requests.is_empty(),
         "canonical recovery does not start during active gameplay")
     degraded._recover_canonical_atlas_if_needed(MatthiasArt.CANONICAL_RECOVERY_IDLE_SECONDS, true)
-    _expect(degraded.foreground_requests.count("machinegun:full-v9-recovery") == 1,
+    _expect(degraded.foreground_requests.count("machinegun:full-v6-recovery") == 1,
         "visible legacy bank gets one canonical recovery attempt")
     _expect(degraded.body_ready() and degraded._body.sprite_frames == frames,
         "canonical recovery keeps the existing playable body visible")
@@ -199,7 +199,7 @@ func _run() -> void:
         degraded._apply_body_transform(action, 0)
         _expect(is_equal_approx(degraded._body.position.y, expected_body_y),
             "stable bank anchor is preserved across " + action)
-    _expect(degraded.atlas_generation() == MatthiasArt.STRICT_RUNTIME_GENERATION,
+    _expect(degraded.atlas_generation() == "head-integrity-v1",
         "canonical bank replaces a visible legacy body")
     _expect(degraded._body.sprite_frames == canonical_frames,
         "canonical promotion installs the actual canonical resource")
