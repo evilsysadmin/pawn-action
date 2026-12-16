@@ -6,6 +6,7 @@ const BossVisual := preload("res://scripts/boss_visual.gd")
 const ExplosionVisual := preload("res://scripts/explosion_visual.gd")
 const ImpactVisual := preload("res://scripts/impact_visual.gd")
 const CasingVisual := preload("res://scripts/casing_visual.gd")
+const MuzzleVisual := preload("res://scripts/muzzle_visual.gd")
 const ExtractionVisual := preload("res://scripts/extraction_visual.gd")
 const EnvironmentVisual := preload("res://scripts/environment_visual.gd")
 const ParallaxLayerVisual := preload("res://scripts/parallax_layer_visual.gd")
@@ -2752,14 +2753,9 @@ func _add_muzzle_fx(origin: Vector2, direction: Vector2, weapon: String) -> void
     var safe_direction := direction.normalized()
     if safe_direction.length_squared() <= 0.001:
         safe_direction = Vector2.RIGHT
-    var duration := MUZZLE_FLASH_SECONDS
-    match weapon:
-        "machinegun":
-            duration = 0.060
-        "shotgun":
-            duration = 0.110
-        "panzerfaust":
-            duration = 0.145
+    var duration := MuzzleVisual.lifetime(weapon, _reduced_motion, MUZZLE_FLASH_SECONDS)
+    if muzzle_fx.size() >= MuzzleVisual.MAX_EFFECTS:
+        muzzle_fx.pop_front()
     muzzle_fx.append({
         "position": origin,
         "direction": safe_direction,
@@ -2873,39 +2869,7 @@ func _draw_projectile(projectile: Dictionary, hostile: bool) -> void:
 
 func _draw_muzzle_flashes() -> void:
     for effect in muzzle_fx:
-        var position: Vector2 = effect["position"]
-        var direction: Vector2 = effect["direction"]
-        var weapon := String(effect["weapon"])
-        var phase := clampf(float(effect["age"]) / float(effect["duration"]), 0.0, 1.0)
-        var alpha := 1.0 - phase
-        var side := Vector2(-direction.y, direction.x)
-        var length := 30.0
-        var half_width := 8.0
-        match weapon:
-            "machinegun":
-                length = 38.0
-                half_width = 6.0
-            "shotgun":
-                length = 34.0
-                half_width = 14.0
-            "panzerfaust":
-                length = 46.0
-                half_width = 13.0
-        var inner := position + direction * 2.0
-        var tip := position + direction * length
-        var flare := PackedVector2Array([
-            inner + side * half_width,
-            tip,
-            inner - side * half_width,
-        ])
-        draw_colored_polygon(flare, Color(1.0, 0.66, 0.20, alpha * 0.72))
-        draw_line(position, position + direction * length * 0.82, Color(1.0, 0.94, 0.72, alpha), 3.0)
-        draw_circle(position + direction * 5.0, 5.0 + half_width * 0.18, Color(1.0, 0.88, 0.52, alpha * 0.72))
-        if weapon == "shotgun":
-            draw_line(position, tip + side * 9.0, Color(1.0, 0.72, 0.30, alpha * 0.45), 2.0)
-            draw_line(position, tip - side * 9.0, Color(1.0, 0.72, 0.30, alpha * 0.45), 2.0)
-        elif weapon == "panzerfaust":
-            draw_arc(position - direction * 5.0, 12.0 + phase * 7.0, 0.0, TAU, 18, Color(0.72, 0.68, 0.56, alpha * 0.34), 3.0)
+        MuzzleVisual.draw_effect(self, effect, _reduced_motion)
 
 func _draw_impacts() -> void:
     for effect in impact_fx:
