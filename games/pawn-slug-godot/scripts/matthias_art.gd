@@ -928,7 +928,7 @@ func _on_bootstrap_atlas_loaded(
         var frames := _build_v9_frames(image, weapon_id)
         if frames != null:
             _full_frames_by_weapon[weapon_id] = frames
-            _full_body_y_by_weapon[weapon_id] = V9_BODY_Y
+            _full_body_y_by_weapon[weapon_id] = _measure_v9_body_y(image, weapon_id)
             _full_muzzle_by_weapon[weapon_id] = {}
             _v9_ready_by_weapon[weapon_id] = true
             _directional_ready_by_weapon[weapon_id] = true
@@ -1183,7 +1183,7 @@ func _on_atlas_loaded(result: int, response_code: int, _headers: PackedStringArr
                 return
         else:
             _full_frames_by_weapon[requested_weapon] = frames
-            _full_body_y_by_weapon[requested_weapon] = V9_BODY_Y
+            _full_body_y_by_weapon[requested_weapon] = _measure_v9_body_y(image, requested_weapon)
             # Runtime atlases are validated before publication. Per-frame muzzle
             # pixel scans used to walk millions of pixels here on the web main
             # thread, causing visible stalls. Use the stable procedural socket;
@@ -1580,6 +1580,40 @@ func _select_v9_run_source_row(image: Image, weapon_id: String) -> int:
     return MatthiasMotion.select_run_source_row(image, weapon_id, int(V9_ACTIONS["run"]["row"]), int(V9_ACTIONS["walk"]["row"]), V9_ATLAS_CELL_SIZE, V9_ATLAS_COLUMNS, V9_ATLAS_COLUMNS, RUN_LEG_MOTION_SAMPLE_STEP, RUN_LEG_PIXEL_DIFF, RUN_LEG_MOTION_MIN_DIFF, RUN_LEG_MOTION_RELATIVE_GAIN, RUN_LEG_MOTION_MIN_SCORE)
 
 
+# A generation can preserve the 416px grid and scale while changing the
+# amount of transparent padding below the boots. Establish one stable
+# vertical pivot per bank from the median idle silhouette's bottom edge.
+# Only eight small half-cells are inspected at admission, never during play.
+# Using the idle row avoids muzzle flashes, airborne poses and death effects;
+# a fixed pivot preserves the authored relative motion of all other rows.
+func _measure_v9_body_y(image: Image, weapon_id: String) -> float:
+    var half_cell := V9_ATLAS_CELL_SIZE >> 1
+    if image == null or image.get_width() != V9_ATLAS_SIZE.x or image.get_height() < V9_ATLAS_CELL_SIZE:
+        return V9_BODY_Y
+    var foot_lines: Array[int] = []
+    for column in range(V9_ATLAS_COLUMNS):
+        var lower_idle := image.get_region(Rect2i(
+            column * V9_ATLAS_CELL_SIZE, half_cell, V9_ATLAS_CELL_SIZE, half_cell
+        ))
+        var used := lower_idle.get_used_rect()
+        # A tiny isolated speck or an empty cell is not a boot silhouette.
+        if used.size.x < 8 or used.size.y < 8:
+            continue
+        foot_lines.append(half_cell + used.end.y)
+    if foot_lines.size() < 5:
+        push_warning("Matthias idle foot line unavailable for %s; retaining nominal anchor" % weapon_id)
+        return V9_BODY_Y
+    foot_lines.sort()
+    var middle := foot_lines.size() >> 1
+    var foot_y := float(foot_lines[middle])
+    if foot_lines.size() % 2 == 0:
+        foot_y = (float(foot_lines[middle - 1]) + foot_y) * 0.5
+    var body_y := -(foot_y - float(half_cell)) * V9_BODY_SCALE
+    print("Matthias atlas foot anchor: weapon=%s measured=%s nominal=%s body_y=%s" % [
+        weapon_id, foot_y, V9_PACKED_FOOT_Y, body_y
+    ])
+    return body_y
+
 func _build_v9_frames(image: Image, weapon_id: String = "") -> SpriteFrames:
     if image.get_size() != V9_ATLAS_SIZE:
         push_error(
@@ -1921,7 +1955,8 @@ func _install_frames(frames: SpriteFrames, authored_full: bool) -> void:
     var using_v10_action := v10_ready and V10_ACTIONS.has(_action)
     var body_scale := V10_BODY_SCALE if using_v10_action else (V9_BODY_SCALE if v9_ready else BODY_SCALE)
     _body.scale = Vector2(body_scale, body_scale)
-    var body_y := V10_BODY_Y if using_v10_action else (V9_BODY_Y if v9_ready else -BODY_CENTER_TO_FOOT * BODY_SCALE)
+    var canonical_body_y := float(_full_body_y_by_weapon.get(_weapon, V9_BODY_Y))
+    var body_y := V10_BODY_Y if using_v10_action else (canonical_body_y if v9_ready else -BODY_CENTER_TO_FOOT * BODY_SCALE)
     if authored_full and not v9_ready:
         body_y = float(_full_body_y_by_weapon.get(_weapon, body_y))
     _body.position = Vector2(0.0, body_y)
@@ -2060,7 +2095,7 @@ func _apply_body_transform(action: String, frame_index: int) -> void:
         return
     if _v9_ready_by_weapon.has(_rendered_weapon):
         _body.scale = Vector2(V9_BODY_SCALE, V9_BODY_SCALE)
-        _body.position.y = V9_BODY_Y
+        _body.position.y = float(_full_body_y_by_weapon.get(_rendered_weapon, V9_BODY_Y))
         return
     var directional_by_action: Dictionary = _directional_body_y_by_weapon.get(_rendered_weapon, {})
     if directional_by_action.has(action):
