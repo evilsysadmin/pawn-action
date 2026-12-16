@@ -1464,6 +1464,7 @@ func _update_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     false,
+                    "body",
                 )
                 enemy["hp"] = maxi(0, int(enemy["hp"]) - int(projectile["damage"]))
                 enemies[enemy_index] = enemy
@@ -2743,6 +2744,7 @@ func _update_enemy_projectiles(delta: float) -> void:
                     velocity,
                     String(projectile.get("weapon", "pistol")),
                     true,
+                    "body",
                 )
 
             # Consume the projectile before damage signals can mutate the whole
@@ -2881,7 +2883,7 @@ func _impact_surface_at(point: Vector2, hostile: bool) -> String:
     return "neutral"
 
 func _add_impact_fx(position: Vector2, velocity: Vector2, weapon: String, hostile: bool, surface: String = "neutral") -> void:
-    combat_audio.play_impact(hostile)
+    combat_audio.play_impact(hostile, surface)
     impact_fx.append({
         "position": position,
         "incoming": velocity.normalized(),
