@@ -148,6 +148,16 @@ async function mouseFireOnTouchDevice() {
 // Read the actual browser compositor pixels, not just the canvas CSS box:
 // a canvas can fill the page while Godot renders internal black bars.
 async function assertRenderedEdges(targetPage, name) {
+  const canvasFit = await targetPage.evaluate(() => {
+    const rect = document.querySelector('#canvas').getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+      viewportWidth: window.innerWidth, viewportHeight: window.innerHeight };
+  });
+  if (Math.abs(canvasFit.x) > 1 || Math.abs(canvasFit.y) > 1 ||
+      Math.abs(canvasFit.width - canvasFit.viewportWidth) > 1 ||
+      Math.abs(canvasFit.height - canvasFit.viewportHeight) > 1) {
+    throw new Error('Canvas does not occupy viewport: ' + name + ' ' + JSON.stringify(canvasFit));
+  }
   const shot = await targetPage.screenshot({path: outputDir + '/' + name + '.png'});
   const edges = await targetPage.evaluate(async (data) => {
     const img = new Image();
@@ -160,7 +170,10 @@ async function assertRenderedEdges(targetPage, name) {
     ctx.drawImage(img, 0, 0);
     const lit = (x, y) => {
       const p = ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
-      return Math.max(p[0], p[1], p[2]) > 8;
+      // Reject both black letterboxing and the shell's non-black blank canvas.
+      const shellBackground = Math.abs(p[0] - 23) <= 1 &&
+        Math.abs(p[1] - 27) <= 1 && Math.abs(p[2] - 31) <= 1;
+      return !shellBackground && Math.max(p[0], p[1], p[2]) > 8;
     };
     const fractions = [0.2, 0.35, 0.5, 0.65, 0.8];
     return {
@@ -173,7 +186,7 @@ async function assertRenderedEdges(targetPage, name) {
   if (Object.values(edges).some(count => count < 2)) {
     throw new Error('Unrendered viewport edge: ' + name + ' ' + JSON.stringify(edges));
   }
-  return {phase: name, edges};
+  return {phase: name, edges, canvasFit};
 }
 
 const results = { schema: 1, viewport, phases: [] };
@@ -206,6 +219,12 @@ try {
     await desktopPage.setViewportSize({width: 1000, height: 800});
     await desktopPage.waitForTimeout(500);
     results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-tall-resize'));
+    await desktopPage.setViewportSize({width: 1920, height: 1080});
+    await desktopPage.waitForTimeout(500);
+    results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-full-hd-resize'));
+    await desktopPage.setViewportSize({width: 1366, height: 768});
+    await desktopPage.waitForTimeout(500);
+    results.phases.push(await assertRenderedEdges(desktopPage, 'desktop-laptop-resize'));
   } finally {
     await desktopContext.close();
   }

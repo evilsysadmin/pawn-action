@@ -3,6 +3,7 @@ extends SceneTree
 const PlayerProbe := preload("res://tests/player_probe.gd")
 const TouchControls := preload("res://scripts/touch_controls.gd")
 const MainRuntime := preload("res://scripts/main.gd")
+const ResponsiveCamera := preload("res://scripts/responsive_camera.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
 const TraversalManager := preload("res://scripts/traversal_manager.gd")
 const EPSILON := 0.01
@@ -12,6 +13,11 @@ class WeaponArtProbe extends Node2D:
     var selected := ""
     func set_weapon(id: String) -> void:
         selected = id
+
+class LandingAudioProbe extends Node:
+    var land_count := 0
+    func play_land(_intensity: float) -> void:
+        land_count += 1
 
 var _failures: Array[String] = []
 
@@ -64,6 +70,33 @@ func _run() -> void:
     var world := Node2D.new()
     world.name = "RuntimeSmokeWorld"
     root.add_child(world)
+
+    # Camera follows X only: a full jump cannot move the world vertically.
+    var camera_target := Node2D.new()
+    camera_target.position = Vector2(640.0, 568.0)
+    var camera_probe = Camera2D.new()
+    camera_probe.set_script(ResponsiveCamera)
+    camera_probe.limit_top = 0
+    camera_probe.limit_bottom = 720
+    camera_target.add_child(camera_probe)
+    world.add_child(camera_target)
+    _expect_vector(camera_probe.global_position, Vector2(640.0, 360.0), "camera starts at authored world center")
+    for jump_y in [490.0, 380.0, 450.0, 568.0]:
+        camera_target.position = Vector2(720.0, jump_y)
+        camera_probe._physics_process(1.0 / 60.0)
+        _expect_vector(camera_probe.global_position, Vector2(720.0, 360.0), "camera follows X without following jump Y")
+    var landing_runtime = MainRuntime.new()
+    var landing_audio := LandingAudioProbe.new()
+    landing_runtime.camera = camera_probe
+    landing_runtime.combat_audio = landing_audio
+    landing_runtime._on_player_landed(1.0)
+    _expect_vector(landing_runtime._camera_kick, Vector2.ZERO, "even hard landings do not shake the screen")
+    _expect(landing_audio.land_count == 1, "landing retains audio feedback")
+    landing_runtime._add_camera_kick(Vector2.RIGHT, 5.0)
+    _expect(landing_runtime._camera_kick.x > 0.0, "combat camera impact remains available")
+    landing_runtime.free()
+    landing_audio.free()
+    camera_target.free()
 
     _static_rect(world, "Floor", Vector2(0.0, 200.0), Vector2(800.0, 40.0))
     var player = _make_player(world, Vector2(0.0, 137.0))
