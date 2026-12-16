@@ -48,6 +48,49 @@ func _initialize() -> void:
         audio.free()
         quit(1)
         return
+    # Validate the actual generated bank, not a second implementation.
+    for weapon in CombatAudio.SHOT_WEAPONS:
+        var previous := ""
+        for _shot in range(24):
+            var chosen := audio._next_weapon_key(weapon)
+            if chosen == previous or not audio._streams.has(chosen):
+                push_error("Repeated or missing weapon variant: " + chosen)
+                audio.free()
+                quit(1)
+                return
+            previous = chosen
+        for variant in range(CombatAudio.SHOT_VARIANTS):
+            var key := "weapon:%s:%d" % [weapon, variant]
+            if not _check_transient(audio._streams.get(key), seen, key):
+                audio.free()
+                quit(1)
+                return
+    if not _check_transient(audio._streams.get("explosion"), seen, "explosion"):
+        audio.free()
+        quit(1)
+        return
     audio.free()
-    print("OK impact surface mapping and six distinct bounded PCM sounds")
+    print("OK impact surfaces, twelve distinct weapon variants, explosion, bounded PCM and nonrepeating selection")
     quit(0)
+
+func _check_transient(stream: Variant, seen: Dictionary, key: String) -> bool:
+    if not stream is AudioStreamWAV or stream.mix_rate != 44100 or stream.stereo or stream.format != AudioStreamWAV.FORMAT_16_BITS:
+        push_error("Invalid combat WAV: " + key)
+        return false
+    var pcm: PackedByteArray = stream.data
+    if pcm.size() < 6000 or pcm.size() > 48000:
+        push_error("Combat WAV duration outside budget: " + key)
+        return false
+    var peak := 0
+    var early_peak := 0
+    for offset in range(0, pcm.size(), 2):
+        var value := absi(pcm.decode_s16(offset))
+        peak = maxi(peak, value)
+        if offset < 882:
+            early_peak = maxi(early_peak, value)
+    var fingerprint := pcm.hex_encode()
+    if peak < 4000 or peak > 30147 or early_peak < 4000 or pcm.decode_s16(pcm.size() - 2) != 0 or seen.has(fingerprint):
+        push_error("Silent, clipped, delayed, abrupt-ended or duplicate combat WAV: " + key)
+        return false
+    seen[fingerprint] = true
+    return true
