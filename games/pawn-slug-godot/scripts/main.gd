@@ -1130,6 +1130,7 @@ func _damage_destructible(index: int, damage: int) -> void:
     var max_hp := maxi(1, int(item.get("max_hp", 1)))
     var visual = item.get("visual")
     if visual != null:
+        visual.pulse_damage(clampf(float(damage) / float(max_hp), 0.0, 1.0), next_hp <= 0)
         visual.set_health_ratio(float(next_hp) / float(max_hp))
     if next_hp <= 0:
         item["destroyed"] = true
@@ -1235,6 +1236,7 @@ func _damage_bunker(index: int, damage: int) -> void:
     var max_hp := maxi(1, int(setpiece.get("_max_hp", 1)))
     var visual = _setpiece_nodes.get(String(setpiece.get("_id", "")))
     if visual != null:
+        visual.pulse_damage(clampf(float(damage) / float(max_hp), 0.0, 1.0), next_hp <= 0)
         visual.set_health_ratio(float(next_hp) / float(max_hp))
         if next_hp <= 0:
             visual.set_destroyed(true)
