@@ -23,5 +23,21 @@ func _initialize() -> void:
         push_error("Reduced motion must retain readable blast without moving debris")
         quit(1)
         return
-    print("OK explosion visual: bounded burst, lingering smoke, expiry, reduced motion")
+    if start["glow_alpha"] <= 0.0 or start["ember_alpha"] <= 0.0 or middle["glow_alpha"] != 0.0 or middle["ember_alpha"] <= 0.0:
+        push_error("Local glow must be brief; embers must outlast the initial flash")
+        quit(1)
+        return
+    if end["glow_alpha"] != 0.0 or end["ember_alpha"] != 0.0 or reduced["ember_alpha"] != 0.0 or reduced["glow_alpha"] >= start["glow_alpha"]:
+        push_error("New layers expire cleanly and respect reduced motion")
+        quit(1)
+        return
+    for i in range(101):
+        var age := float(i) * 0.01 * 0.82
+        var state := BlastVisual.sample(age, 0.82, 120.0, false)
+        for key in ["fire_alpha", "ring_alpha", "smoke_alpha", "spark_alpha", "glow_alpha", "ember_alpha"]:
+            if float(state[key]) < -0.00001 or float(state[key]) > 1.0:
+                push_error("Visual opacity escaped bounds: " + key)
+                quit(1)
+                return
+    print("OK explosion visual: bounded burst, local glow, embers, lingering smoke, expiry, reduced motion")
     quit(0)
