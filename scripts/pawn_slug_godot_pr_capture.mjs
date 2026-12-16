@@ -61,6 +61,8 @@ await page.addInitScript(() => {
     alpine_fortress_v1: 4200,
     jungle_relay_v1: 3820,
   };
+  window.__pawnSlugGroundContactProbe = params.get('groundContactProbe') === '1';
+  window.__pawnSlugGroundContactReport = null;
   const jumpProbe = params.get('jumpProbe') === '1';
   const pickupProbe = params.get('pickupProbe') === 'machinegun';
   // The authored MG pickup in industrial_front_v1 is at x=1240; both repos
@@ -79,7 +81,7 @@ await page.addInitScript(() => {
   });
 });
 
-function urlForStage(stageId, { visualProbe = false, weaponProbe = '', jumpProbe = false, pickupProbe = false } = {}) {
+function urlForStage(stageId, { visualProbe = false, weaponProbe = '', jumpProbe = false, pickupProbe = false, groundContactProbe = false } = {}) {
   const url = new URL(indexUrl);
   url.searchParams.set('stage', stageId);
   if (visualProbe) url.searchParams.set('visualProbe', '1');
@@ -90,6 +92,8 @@ function urlForStage(stageId, { visualProbe = false, weaponProbe = '', jumpProbe
   else url.searchParams.delete('jumpProbe');
   if (pickupProbe) url.searchParams.set('pickupProbe', 'machinegun');
   else url.searchParams.delete('pickupProbe');
+  if (groundContactProbe) url.searchParams.set('groundContactProbe', '1');
+  else url.searchParams.delete('groundContactProbe');
   return url.toString();
 }
 
@@ -155,8 +159,28 @@ async function captureDetailedCloseup(label, canvas, { followPlayer = false } = 
   captures.push({ label: `${label}-closeup`, path, kind: 'player-closeup' });
 }
 
+const expectedV6 = {
+  "pistol": "f07fa7f1493e27ebbe7d5734e9389e08e69d911ff53a5365048dc15cfd44bfbf",
+  "machinegun": "cd3dcb3bde1dba13e5251873ab7dc28054d24671f0fcf5a1952f3c27f9733cbb",
+  "shotgun": "58e32c39e21a1aab121eb7cfe59ddb146de1f61416db63a4191ac7adedcbcf65",
+  "panzerfaust": "26823f87f27ea4fa60fe4173137e9135215c37dc3bf955ab0cd0ffbb192f7c90"
+};
+function assertV6GroundContact(contact, weapon) {
+  if (contact.error || contact.generation !== 'strict-v6-polished' || contact.weapon !== weapon ||
+      contact.sha256 !== expectedV6[weapon] || contact.cellWidth !== 256 || contact.cellHeight !== 256 ||
+      ![contact.floorY, contact.collisionFootY, contact.visualFootY, contact.gap, contact.canvasGap].every(Number.isFinite) ||
+      Math.abs(contact.collisionFootY - contact.floorY) > 2 || Math.abs(contact.gap) > 6) {
+    throw new Error('Verified Strict v6 Web grounding failed: ' + JSON.stringify(contact));
+  }
+}
 const detailedStage = stageIds[0];
-const detailed = await loadStage(detailedStage);
+const detailed = await loadStage(detailedStage, { groundContactProbe: true });
+await page.waitForFunction(() => typeof window.__pawnSlugGroundContactReport === 'string', null, { timeout: 20_000 });
+const contact = JSON.parse(await page.evaluate(() => window.__pawnSlugGroundContactReport));
+await writeFile(outputDir + '/web-matthias-ground-contact.json', JSON.stringify(contact, null, 2) + '\n');
+await page.screenshot({ path: outputDir + '/web-matthias-ground-contact.png', fullPage: false });
+console.log('MATTHIAS_WEB_GROUND_CONTACT ' + JSON.stringify(contact));
+assertV6GroundContact(contact, 'pistol');
 const overviewPath = `${outputDir}/stage-${detailedStage}.png`;
 await page.screenshot({ path: overviewPath, fullPage: false });
 stageOverviews.push({ stageId: detailedStage, url: detailed.url, canvas: detailed.canvas, path: overviewPath });
@@ -280,6 +304,8 @@ const pickupEvents = await page.evaluate(() => window.__pawnSlugCaptureEvents);
 if (!pickupEvents.includes('weapon-pickup')) {
   throw new Error('Matched Pawn Action SMG did not emit real weapon-pickup');
 }
+// Capture the transient HUD gain before the subsequent firing probe.
+await capture('56-smg-pickup-notice');
 let matchedFired = false;
 for (let attempt = 0; attempt < 24 && !matchedFired; attempt += 1) {
   const before = await page.evaluate(() => window.__pawnSlugCaptureEvents.filter(
@@ -549,4 +575,18 @@ console.log(JSON.stringify({
   captures: captures.length,
   legacyOutputPath,
 }));
-await browser.close();
+// Each selected weapon must really install its pinned v6 bank at the correct
+// grounded pose. No forced CDN failure or mocked image responses.
+try {
+  for (const weapon of ['machinegun', 'shotgun', 'panzerfaust']) {
+    const scene = await loadStage(detailedStage, { weaponProbe: weapon, jumpProbe: true, groundContactProbe: true });
+    await page.waitForFunction(() => typeof window.__pawnSlugGroundContactReport === 'string', null, { timeout: 20_000 });
+    const result = JSON.parse(await page.evaluate(() => window.__pawnSlugGroundContactReport));
+    await writeFile(outputDir + '/web-matthias-v6-' + weapon + '.json', JSON.stringify(result, null, 2) + '\n');
+    await captureDetailedCloseup('web-matthias-v6-' + weapon, scene.canvas);
+    console.log('MATTHIAS_V6_WEB_PRIMARY ' + JSON.stringify(result));
+    assertV6GroundContact(result, weapon);
+  }
+} finally {
+  await browser.close();
+}

@@ -243,6 +243,7 @@ func _ready() -> void:
     touch_controls.connect("weapon_cycle_requested", Callable(self, "_on_touch_weapon_cycle_requested"))
     _sync_hud()
     queue_redraw()
+    RuntimeBootstrap.report_ground_contact_probe(player, _floor_y)
 
 func _selected_stage_id() -> String:
     if get_tree().root.has_meta("pawn_action_next_stage"):

@@ -451,6 +451,12 @@
           ? window.__pawnSlugVisualProbeCalmRadius : null,
         visualProbeWeapon: () => typeof window.__pawnSlugVisualProbeWeapon === 'string'
           ? window.__pawnSlugVisualProbeWeapon : '',
+        groundContactProbe: () => window.__pawnSlugGroundContactProbe === true,
+        reportGroundContact: (report) => {
+          if (window.__pawnSlugGroundContactProbe === true && typeof report === 'string') {
+            window.__pawnSlugGroundContactReport = report;
+          }
+        },
         notifyParent: (type) => {
           if (type === 'ready' || type === 'menu-ready') window.__pawnSlugGodotVisualReady();
           window.parent.postMessage({ source: 'pawn-slug-godot', type }, '*');
