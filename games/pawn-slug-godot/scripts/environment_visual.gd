@@ -13,6 +13,14 @@ var _theme := "night_front"
 var _platform_specs: Array[Dictionary] = []
 var _dressing_specs: Array[Dictionary] = []
 var _story_prop_specs: Array[Dictionary] = []
+const IndustrialAmbientVisual := preload("res://scripts/industrial_ambient_visual.gd")
+var _industrial_ambient: Node2D
+const INDUSTRIAL_TEXTURES := {
+    "metal": "res://assets/generated/industrial/metal.png",
+    "concrete": "res://assets/generated/industrial/concrete.png",
+    "wood": "res://assets/generated/industrial/wood.png",
+}
+var _industrial_textures: Dictionary = {}
 
 func configure(world_size: Vector2, floor_y: float, platforms: Array[Rect2], obstacles: Array[Rect2] = [], theme: String = "night_front", platform_specs: Array[Dictionary] = [], dressing_specs: Array[Dictionary] = [], story_prop_specs: Array[Dictionary] = [], obstacle_specs: Array[Dictionary] = []) -> void:
     _world_size = world_size
@@ -21,10 +29,51 @@ func configure(world_size: Vector2, floor_y: float, platforms: Array[Rect2], obs
     _obstacles = obstacles.duplicate()
     _obstacle_specs = obstacle_specs.duplicate(true)
     _theme = theme
+    _load_industrial_textures()
     _platform_specs = platform_specs.duplicate(true)
     _dressing_specs = dressing_specs.duplicate(true)
     _story_prop_specs = story_prop_specs.duplicate(true)
+    if _industrial_ambient == null:
+        _industrial_ambient = IndustrialAmbientVisual.new()
+        _industrial_ambient.name = "IndustrialAmbient"
+        add_child(_industrial_ambient)
+    var reduced_motion := false
+    if OS.has_feature("web"):
+        var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+        reduced_motion = bridge != null and bool(bridge.prefersReducedMotion())
+    _industrial_ambient.configure(_story_prop_specs, _theme, reduced_motion)
     queue_redraw()
+
+# Generated during build, imported into the same PCK as the level.
+# Local editor sessions without generated files keep the procedural baseline.
+func _load_industrial_textures() -> void:
+    _industrial_textures.clear()
+    if _theme != "night_front":
+        return
+    for material in INDUSTRIAL_TEXTURES:
+        var path: String = INDUSTRIAL_TEXTURES[material]
+        if ResourceLoader.exists(path):
+            var texture := load(path) as Texture2D
+            if texture != null:
+                _industrial_textures[material] = texture
+
+# Crop partial tiles, without stretching, so grain stays at world scale.
+func _draw_industrial_texture(rect: Rect2, material: String, strength: float = 1.0) -> void:
+    var texture := _industrial_textures.get(material) as Texture2D
+    if texture == null or rect.size.x <= 0.0 or rect.size.y <= 0.0:
+        return
+    var tile := texture.get_size()
+    if tile.x <= 0.0 or tile.y <= 0.0:
+        return
+    var y := 0.0
+    while y < rect.size.y:
+        var h := minf(tile.y, rect.size.y - y)
+        var x := 0.0
+        while x < rect.size.x:
+            var width := minf(tile.x, rect.size.x - x)
+            draw_texture_rect_region(texture, Rect2(rect.position + Vector2(x, y), Vector2(width, h)), Rect2(0.0, 0.0, width, h), Color(1.0, 1.0, 1.0, strength))
+            x += width
+        y += h
 
 func _ready() -> void:
     queue_redraw()
@@ -180,7 +229,45 @@ func _draw_ground() -> void:
             2.0
         )
 
+    if _theme == "night_front":
+        _draw_industrial_ground_panels(edge)
+        _draw_industrial_texture(Rect2(0.0, _floor_y + 24.0, _world_size.x, maxf(0.0, _world_size.y - _floor_y - 24.0)), "concrete", 0.8)
     _draw_ground_texture(edge)
+
+# Industrial foreground pass. Every detail is paint inside the original
+# ground or platform rectangle; no extra traversable surfaces or collisions.
+func _draw_industrial_ground_panels(edge: Color) -> void:
+    var height := _world_size.y - _floor_y
+    if height < 30.0:
+        return
+    var lip := minf(18.0, height - 4.0)
+    draw_rect(Rect2(0.0, _floor_y + 5.0, _world_size.x, lip - 5.0), Color("343c40"))
+    draw_rect(Rect2(0.0, _floor_y + lip, _world_size.x, 3.0), Color("10171b"))
+    for index in range(ceili(_world_size.x / 96.0)):
+        var x := float(index) * 96.0
+        var width := minf(96.0, _world_size.x - x)
+        if width < 18.0:
+            continue
+        var panel := Rect2(x + 2.0, _floor_y + 8.0, width - 4.0, lip - 9.0)
+        draw_rect(panel, Color(0.12, 0.16, 0.18, 0.8), true)
+        draw_line(panel.position, Vector2(panel.end.x, panel.position.y), Color(0.54, 0.58, 0.57, 0.45), 1.0)
+        for bolt_x in [panel.position.x + 5.0, panel.end.x - 5.0]:
+            var bolt := Vector2(float(bolt_x), panel.get_center().y)
+            draw_circle(bolt, 2.0, Color("101519"))
+            draw_circle(bolt + Vector2(-0.4, -0.5), 1.05, Color("8b928d"))
+        if index % 4 == 2 and height >= 53.0:
+            var plate := Rect2(x + 12.0, _floor_y + 30.0, width - 24.0, 20.0)
+            if plate.size.x >= 24.0:
+                draw_rect(plate, Color("10181c"), true)
+                draw_rect(plate.grow(-1.0), Color("374248"), false, 1.0)
+                for slot in range(int((plate.size.x - 10.0) / 6.0)):
+                    var sx := plate.position.x + 6.0 + float(slot) * 6.0
+                    draw_line(Vector2(sx, plate.position.y + 5.0), Vector2(sx, plate.end.y - 5.0), Color("596263"), 1.0)
+        if index % 5 == 1 and height >= 65.0 and width > 50.0:
+            var start := Vector2(x + 8.0, _floor_y + 62.0)
+            var end := Vector2(x + width - 8.0, start.y)
+            draw_line(start, end, Color("0d1418"), 7.0)
+            draw_line(start - Vector2(0.0, 1.0), end - Vector2(0.0, 1.0), Color(edge.r, edge.g, edge.b, 0.35), 2.0)
 
 func _draw_ground_texture(edge: Color) -> void:
     var fleck_count := maxi(48, int(_world_size.x / 38.0))
@@ -304,6 +391,11 @@ func _draw_platforms() -> void:
 
         _draw_platform_wear(platform, material, trim, index)
         _draw_platform_material_texture(platform, material, index)
+        if _theme == "night_front" and material == "metal":
+            _draw_industrial_platform_panels(platform, trim, index)
+        if _theme == "night_front":
+            var texture_material := "concrete" if material == "stone" else material
+            _draw_industrial_texture(platform.grow(-5.0), texture_material, 0.85)
 
         var support_y := platform.end.y
         var left_support_x := platform.position.x + 20.0
@@ -347,6 +439,57 @@ func _draw_platforms() -> void:
                     1.8,
                 )
                 segment_top = segment_bottom
+
+        if _theme == "night_front" and material == "metal":
+            _draw_industrial_support(left_support_x, support_y, left_anchor_y)
+            _draw_industrial_support(right_support_x, support_y, right_anchor_y)
+
+# Deep steel I-beam profile with attachment plates and a restrained lit edge.
+# These are background supports, never extra collision or landing surfaces.
+func _draw_industrial_support(x: float, top: float, bottom: float) -> void:
+    var height := bottom - top
+    if height < 14.0:
+        return
+    draw_rect(Rect2(x - 5.0, top, 10.0, height), Color("192329"), true)
+    draw_rect(Rect2(x - 3.0, top, 3.0, height), Color("39454a"), true)
+    draw_line(Vector2(x - 4.0, top), Vector2(x - 4.0, bottom), Color("556165"), 1.0)
+    draw_line(Vector2(x + 4.0, top), Vector2(x + 4.0, bottom), Color("10181c"), 1.0)
+    for y in [top + 2.0, bottom - 8.0]:
+        var plate := Rect2(x - 8.0, float(y), 16.0, 6.0)
+        draw_rect(plate, Color("2c383e"), true)
+        draw_line(plate.position, Vector2(plate.end.x, plate.position.y), Color("626d6e"), 1.0)
+        for bx in [x - 5.0, x + 5.0]:
+            draw_circle(Vector2(float(bx), float(y) + 3.0), 1.2, Color("89928d"))
+    if height >= 60.0:
+        for joint in range(1, int(height / 44.0)):
+            var y := top + float(joint) * 44.0
+            draw_rect(Rect2(x - 6.0, y, 12.0, 4.0), Color("414d51"), true)
+
+func _draw_industrial_platform_panels(platform: Rect2, trim: Color, platform_index: int) -> void:
+    if platform.size.x < 26.0 or platform.size.y < 14.0:
+        return
+    var face := Rect2(platform.position + Vector2(2.0, 4.0), platform.size - Vector2(4.0, 6.0))
+    draw_rect(face, Color("161f24"), true)
+    var panel_count := maxi(1, ceili(face.size.x / 52.0))
+    var panel_width := face.size.x / float(panel_count)
+    for index in range(panel_count):
+        var panel := Rect2(face.position + Vector2(float(index) * panel_width + 1.0, 1.0), Vector2(panel_width - 2.0, face.size.y - 2.0))
+        if panel.size.x < 8.0:
+            continue
+        var variation := _detail_noise(platform_index * 67 + index, 49.0)
+        draw_rect(panel, Color("28353b").lerp(Color("445057"), variation * 0.55), true)
+        draw_line(panel.position, Vector2(panel.end.x, panel.position.y), Color(0.56, 0.62, 0.63, 0.5), 1.0)
+        draw_line(Vector2(panel.position.x, panel.end.y), panel.end, Color("11191d"), 1.0)
+        if panel.size.x >= 16.0 and panel.size.y >= 7.0:
+            for bx in [panel.position.x + 4.0, panel.end.x - 4.0]:
+                var bolt := Vector2(float(bx), panel.get_center().y)
+                draw_circle(bolt, 1.9, Color("10171b"))
+                draw_circle(bolt + Vector2(-0.4, -0.5), 1.0, Color("9ba5a4"))
+        if panel.size.x >= 28.0 and panel.size.y >= 9.0 and variation > 0.60:
+            var scratch := Vector2(panel.position.x + 9.0, panel.end.y - 3.0)
+            draw_line(scratch, scratch + Vector2(8.0, -2.0), Color(trim.r, trim.g, trim.b, 0.40), 1.0)
+    # Keep the gold navigation edge bright and continuous, above the new face.
+    draw_line(platform.position, Vector2(platform.end.x, platform.position.y), trim, 3.0)
 
 func _draw_platform_material_texture(platform: Rect2, material: String, platform_index: int) -> void:
     var usable_w := maxf(1.0, platform.size.x - 18.0)
@@ -505,7 +648,33 @@ func _draw_obstacle_crates(rect: Rect2, count: int, cargo: bool) -> void:
             draw_rect(cell, edge, false, 1.6)
             draw_line(cell.position + Vector2(5.0, 5.0), cell.end - Vector2(5.0, 5.0), Color(0.74, 0.55, 0.32, 0.42), 1.5)
             draw_line(Vector2(cell.end.x - 5.0, cell.position.y + 5.0), Vector2(cell.position.x + 5.0, cell.end.y - 5.0), Color(0.18, 0.13, 0.09, 0.56), 1.5)
+            if _theme == "night_front":
+                _draw_industrial_crate_detail(cell)
             drawn += 1
+
+# Material detail is clipped by construction to the authored obstacle bounds.
+# It never adds collision geometry or changes the existing obstacle kind.
+func _draw_industrial_crate_detail(cell: Rect2) -> void:
+    if cell.size.x < 18.0 or cell.size.y < 18.0:
+        return
+    var face := cell.grow(-3.0)
+    draw_rect(face, Color("463725"), true)
+    var plank_count := maxi(2, int(face.size.y / 8.0))
+    for row in range(plank_count):
+        var h := face.size.y / float(plank_count)
+        var y := face.position.y + float(row) * h
+        var board := Rect2(face.position.x, y, face.size.x, h - 1.0)
+        var tone := 0.30 + float(row % 3) * 0.035
+        draw_rect(board, Color(tone, tone * 0.78, tone * 0.54), true)
+        draw_line(board.position + Vector2(2.0, 1.0), Vector2(board.end.x - 2.0, y + 1.0), Color(0.73, 0.58, 0.37, 0.30), 1.0)
+        if board.size.x > 16.0 and h > 5.0:
+            draw_line(Vector2(board.position.x + 5.0, y + h * 0.58), Vector2(board.end.x - 5.0, y + h * 0.72), Color(0.14, 0.10, 0.07, 0.48), 1.0)
+    draw_line(face.position + Vector2(1.0, 1.0), face.end - Vector2(1.0, 1.0), Color("27261f"), 4.0)
+    draw_line(face.position + Vector2(1.0, 1.0), face.end - Vector2(1.0, 1.0), Color("89704b"), 2.0)
+    for x in [face.position.x + 2.0, face.end.x - 2.0]:
+        draw_rect(Rect2(float(x) - 1.0, face.position.y, 3.0, face.size.y), Color("70614a"), true)
+        for y in [face.position.y + 3.0, face.end.y - 3.0]:
+            draw_circle(Vector2(float(x), float(y)), 1.15, Color("c2aa7b"))
 
 func _draw_obstacle_containers(rect: Rect2) -> void:
     var rows := 2 if rect.size.y >= 70.0 else 1
@@ -541,6 +710,16 @@ func _draw_obstacle_barrels(rect: Rect2) -> void:
         for band in [0.30, 0.72]:
             var by: float = body.position.y + body.size.y * float(band)
             draw_line(Vector2(body.position.x, by), Vector2(body.end.x, by), Color(0.45, 0.52, 0.53, 0.74), 2.0)
+        if _theme == "night_front" and body.size.x >= 12.0 and body.size.y >= 18.0:
+            var inset := body.grow(-2.0)
+            draw_rect(Rect2(inset.position.x, inset.position.y, 3.0, inset.size.y), Color(0.53, 0.63, 0.62, 0.28), true)
+            draw_rect(Rect2(inset.end.x - 4.0, inset.position.y, 4.0, inset.size.y), Color(0.04, 0.08, 0.09, 0.54), true)
+            for band in [0.30, 0.72]:
+                var by: float = body.position.y + body.size.y * float(band)
+                draw_line(Vector2(inset.position.x, by + 2.0), Vector2(inset.end.x, by + 2.0), Color("1b292c"), 2.0)
+            var label := Rect2(x - 4.0, body.position.y + body.size.y * 0.43, 8.0, 7.0)
+            draw_rect(label, Color("a89a67"), true)
+            draw_line(label.position + Vector2(2.0, 2.0), label.end - Vector2(2.0, 2.0), Color("433c29"), 1.0)
 
 func _draw_obstacle_barricade(rect: Rect2) -> void:
     draw_line(
@@ -557,6 +736,18 @@ func _draw_obstacle_barricade(rect: Rect2) -> void:
     )
     draw_line(Vector2(rect.position.x + 10.0, rect.end.y), Vector2(rect.position.x + 18.0, rect.position.y + 6.0), Color("252b2c"), 5.0)
     draw_line(Vector2(rect.end.x - 10.0, rect.end.y), Vector2(rect.end.x - 18.0, rect.position.y + 6.0), Color("252b2c"), 5.0)
+    if _theme == "night_front" and rect.size.x >= 34.0 and rect.size.y >= 24.0:
+        var left := rect.position + Vector2(8.0, 10.0)
+        var right := Vector2(rect.end.x - 8.0, rect.position.y + 10.0)
+        var lower_left := Vector2(rect.position.x + 7.0, rect.end.y - 8.0)
+        var lower_right := rect.end - Vector2(8.0, 8.0)
+        draw_line(left, lower_right, Color("8a7451"), 2.0)
+        draw_line(lower_left, right, Color("a38a5d"), 2.0)
+        for point in [left, right, lower_left, lower_right]:
+            draw_circle(point, 2.2, Color("1e2426"))
+            draw_circle(point + Vector2(-0.4, -0.5), 1.1, Color("b0a387"))
+        draw_rect(Rect2(rect.get_center() - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), Color("3b4140"), true)
+        draw_circle(rect.get_center(), 1.6, Color("a9a69a"))
 
 func _draw_obstacle_sandbags(rect: Rect2) -> void:
     var cols := maxi(2, int(rect.size.x / 24.0))
@@ -771,6 +962,8 @@ func _draw_story_prop(spec: Dictionary) -> void:
             _draw_industrial_watch_post(spec)
         "industrial_drain":
             _draw_industrial_drain(spec)
+        "industrial_pump_station":
+            _draw_industrial_pump_station(spec)
         "industrial_rubble_field":
             _draw_industrial_rubble_field(spec)
         _:
@@ -824,6 +1017,24 @@ func _draw_industrial_bunker(spec: Dictionary) -> void:
     var h := float(spec.get("h", 142.0))
     var bunker := Rect2(x, y, w, h)
     draw_rect(bunker, Color(0.115, 0.125, 0.125, 0.96), true)
+    _draw_industrial_texture(bunker.grow(-5.0), "concrete", 0.7)
+    # Recessed concrete courses and water streaks; retain dark architecture
+    # behind the brighter traversal edges and characters.
+    if w >= 100.0 and h >= 80.0:
+        for row in range(int((h - 28.0) / 24.0)):
+            var sy := y + 24.0 + float(row) * 24.0
+            draw_line(Vector2(x + 5.0, sy), Vector2(x + w - 5.0, sy), Color("131a1c"), 1.5)
+            draw_line(Vector2(x + 5.0, sy + 2.0), Vector2(x + w - 5.0, sy + 2.0), Color(0.30, 0.32, 0.30, 0.30), 1.0)
+            var joint_x := x + 22.0 + float(row % 2) * 24.0
+            while joint_x < x + w - 12.0:
+                draw_line(Vector2(joint_x, sy + 2.0), Vector2(joint_x, minf(sy + 23.0, y + h - 4.0)), Color("151c1e"), 1.0)
+                joint_x += 48.0
+        for stain in range(int(w / 28.0)):
+            var sx := x + 12.0 + float(stain) * 28.0
+            var length := 12.0 + _detail_noise(stain, 73.1) * 24.0
+            draw_line(Vector2(sx, y + 22.0), Vector2(sx - 1.0, y + 22.0 + length), Color(0.05, 0.08, 0.08, 0.40), 2.0)
+        draw_rect(Rect2(x + 4.0, y + 24.0, 5.0, h - 28.0), Color("30383a"), true)
+        draw_rect(Rect2(x + w - 9.0, y + 24.0, 5.0, h - 28.0), Color("151c1e"), true)
     draw_rect(
         Rect2(bunker.position + Vector2(8.0, 9.0), Vector2(bunker.size.x - 16.0, 11.0)),
         Color(0.20, 0.17, 0.12, 0.58),
@@ -878,6 +1089,63 @@ func _draw_industrial_watch_post(spec: Dictionary) -> void:
     draw_rect(Rect2(Vector2(tower_x + 55.0, tower_top + 17.0), Vector2(22.0, 14.0)), Color(0.92, 0.63, 0.28, 0.38), true)
     draw_line(Vector2(tower_x - 18.0, tower_top), Vector2(tower_x + 100.0, tower_top), Color(0.61, 0.47, 0.25, 0.55), 3.0)
     _draw_warm_lamp_pool(Vector2(tower_x + 43.0, tower_top + 36.0), tower_base - 8.0, 18.0)
+
+# Static world-locked architecture, not collision or interactable machinery.
+# Dark silhouettes and subdued highlights keep enemies and walkable edges clear.
+func _draw_industrial_pump_station(spec: Dictionary) -> void:
+    var x := float(spec.get("x", 0.0))
+    var y := float(spec.get("y", _floor_y))
+    var w := float(spec.get("w", 104.0))
+    var h := float(spec.get("h", 64.0))
+    if w < 90.0 or h < 54.0:
+        return
+    var bounds := Rect2(x, y - h, w, h)
+    var steel := Color("29363a")
+    var shade := Color("121c20")
+    var edge := Color("485559")
+    # Pipe feed along the back of the unit, with elbow and flanged joints.
+    var pipe := PackedVector2Array([
+        Vector2(x + 6.0, y - 4.0),
+        Vector2(x + 6.0, bounds.position.y + 11.0),
+        Vector2(x + 13.0, bounds.position.y + 4.0),
+        Vector2(bounds.end.x - 15.0, bounds.position.y + 4.0),
+        Vector2(bounds.end.x - 8.0, bounds.position.y + 11.0),
+        Vector2(bounds.end.x - 8.0, y - 4.0),
+    ])
+    draw_polyline(pipe, shade, 8.0, true)
+    draw_polyline(pipe, steel, 5.0, true)
+    draw_line(Vector2(x + 16.0, bounds.position.y + 3.0), Vector2(bounds.end.x - 18.0, bounds.position.y + 3.0), edge, 1.0)
+    for flange_x in [x + 23.0, bounds.end.x - 24.0]:
+        draw_rect(Rect2(float(flange_x) - 2.0, bounds.position.y, 4.0, 9.0), edge, true)
+    # Low foundation and motor housing.
+    var housing := Rect2(x + 15.0, bounds.position.y + 16.0, w - 30.0, h - 23.0)
+    draw_rect(Rect2(x + 8.0, y - 6.0, w - 16.0, 6.0), shade, true)
+    draw_rect(housing, steel, true)
+    draw_rect(housing, shade, false, 2.0)
+    draw_line(housing.position + Vector2(2.0, 2.0), Vector2(housing.end.x - 2.0, housing.position.y + 2.0), edge, 1.0)
+    var fan := Vector2(housing.position.x + 19.0, housing.get_center().y)
+    var radius := minf(14.0, housing.size.y * 0.36)
+    draw_circle(fan, radius + 3.0, shade)
+    draw_circle(fan, radius, Color("344347"))
+    draw_circle(fan, radius - 2.0, Color("192529"))
+    # Fan blades are drawn by the small ambient child, not by the full map.
+    draw_circle(fan, 3.0, steel)
+    draw_arc(fan, radius + 1.0, 0.0, TAU, 24, edge, 1.0, true)
+    # Service vent, pressure gauge and a valve handwheel on the return line.
+    var vent := Rect2(housing.end.x - 23.0, housing.position.y + 5.0, 17.0, housing.size.y - 10.0)
+    draw_rect(vent, shade, true)
+    for slot in range(int(vent.size.y / 5.0)):
+        var sy := vent.position.y + 2.0 + float(slot) * 5.0
+        draw_line(Vector2(vent.position.x + 2.0, sy), Vector2(vent.end.x - 2.0, sy), edge, 1.0)
+    var valve := Vector2(bounds.end.x - 8.0, y - 17.0)
+    draw_circle(valve, 6.0, shade)
+    draw_arc(valve, 5.0, 0.0, TAU, 16, Color("856746"), 1.5, true)
+    draw_line(valve - Vector2(4.0, 0.0), valve + Vector2(4.0, 0.0), Color("856746"), 1.0)
+    draw_line(valve - Vector2(0.0, 4.0), valve + Vector2(0.0, 4.0), Color("856746"), 1.0)
+    var gauge := Vector2(housing.get_center().x + 8.0, housing.position.y + 7.0)
+    draw_circle(gauge, 4.0, shade)
+    draw_circle(gauge, 2.8, Color("9b987d"))
+    draw_line(gauge, gauge + Vector2(1.0, -2.0), shade, 1.0)
 
 func _draw_industrial_drain(spec: Dictionary) -> void:
     var center := Vector2(

@@ -977,6 +977,30 @@
       "radius": 25
     },
     {
+      "kind": "industrial_pump_station",
+      "layer": "architecture",
+      "x": 610,
+      "y": 610,
+      "w": 94,
+      "h": 66
+    },
+    {
+      "kind": "industrial_pump_station",
+      "layer": "architecture",
+      "x": 2770,
+      "y": 610,
+      "w": 106,
+      "h": 70
+    },
+    {
+      "kind": "industrial_pump_station",
+      "layer": "architecture",
+      "x": 4480,
+      "y": 610,
+      "w": 108,
+      "h": 64
+    },
+    {
       "kind": "industrial_rubble_field",
       "layer": "architecture",
       "x": 90,
