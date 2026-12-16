@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 
 const requireFromE2e = createRequire(new URL('../e2e/package.json', import.meta.url));
 const { chromium } = requireFromE2e('playwright');
@@ -268,12 +268,131 @@ try {
   }
   results.phases.push({ phase: 'portrait', ...portrait });
 
+  // A real active mission must not refund spent grenades after F5.
+  // Separate context: no probe, real keyboard input and actual WASM state.
+  const persistenceContext = await browser.newContext({ viewport: {width: 1280, height: 720} });
+  await enforceProtectedPolicy(persistenceContext);
+  try {
+    const run = await persistenceContext.newPage();
+    run.on('pageerror', error => pageErrors.push(String(error)));
+    await run.addInitScript(() => {
+      window.__pawnActionEvents = [];
+      window.addEventListener('message', event => {
+        if (event.data?.source === 'pawn-slug-godot') window.__pawnActionEvents.push(event.data.type);
+      });
+    });
+    const target = new URL(indexUrl);
+    target.searchParams.set('stage', 'industrial_front_v1');
+    await run.goto(target.toString(), {waitUntil: 'domcontentloaded', timeout: 45_000});
+    await run.waitForFunction(() => window.__pawnActionEvents.includes('ready'), null, {timeout: 60_000});
+    await run.locator('canvas').focus();
+    for (let count = 1; count <= 4; count++) {
+      await run.keyboard.press('x', {delay: 100});
+      await run.waitForFunction(n => window.__pawnActionEvents.filter(e => e === 'grenade-thrown').length === n, count, {timeout: 5000});
+      await run.waitForTimeout(100);
+    }
+    await run.keyboard.press('Escape');
+    await run.waitForTimeout(250);
+    const key = 'pawn-action:mission:v1:industrial_front_v1';
+    const stored = await run.evaluate(k => sessionStorage.getItem(k)?.length || 0, key);
+    if (!stored) throw new Error('No active mission snapshot persisted');
+    await run.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
+    await run.waitForFunction(() => window.__pawnActionEvents.includes('mission-restored'), null, {timeout: 60_000});
+    await run.locator('canvas').focus();
+    await run.keyboard.press('x', {delay: 100});
+    await run.waitForTimeout(400);
+    if (await run.evaluate(() => window.__pawnActionEvents.includes('grenade-thrown'))) {
+      throw new Error('F5 refunded a spent grenade');
+    }
+    // Create a malformed payload without allowing pagehide to overwrite it.
+    // Patch storage only for the reload itself, before the next Godot boot.
+    await run.addInitScript(k => {
+      if (sessionStorage.getItem('pawn-test-corrupt') === '1') {
+        sessionStorage.removeItem('pawn-test-corrupt');
+        sessionStorage.setItem(k, 'not-a-valid-snapshot');
+      }
+    }, key);
+    await run.evaluate(() => sessionStorage.setItem('pawn-test-corrupt', '1'));
+    await run.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
+    await run.waitForFunction(() => window.__pawnActionEvents.includes('mission-save-invalid'), null, {timeout: 60_000});
+    await run.waitForTimeout(250);
+    if (await run.evaluate(k => sessionStorage.getItem(k), key) !== 'not-a-valid-snapshot') {
+      throw new Error('Corrupt snapshot silently overwritten');
+    }
+    await run.screenshot({path: outputDir + '/desktop-incompatible-save.png'});
+    await Promise.all([
+      run.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 45_000}),
+      run.keyboard.press('Enter'),
+    ]);
+    await run.waitForFunction(() => window.__pawnActionEvents.includes('ready'), null, {timeout: 60_000});
+    if (await run.evaluate(() => window.__pawnActionEvents.includes('mission-save-invalid'))) throw new Error('Explicit reset did not recover');
+    results.phases.push({phase: 'active-mission-reload', savedBytes: stored, grenadeRefund: false, corruptPreserved: true, explicitReset: true});
+
+    // CI fixture comes from the real Godot final-life damage path above.
+    // No special gameplay hooks or fake state in the shipped Web bridge.
+    const fixturePath = process.env.PAWN_ACTION_DEFEAT_FIXTURE;
+    if (fixturePath) {
+      const fixture = (await readFile(fixturePath, 'utf8')).trim();
+      if (!fixture) throw new Error('Empty terminal defeat fixture');
+      await run.addInitScript(({key, fixture}) => {
+        if (sessionStorage.getItem('pawn-test-defeat') === '1') {
+          sessionStorage.removeItem('pawn-test-defeat');
+          sessionStorage.setItem(key, fixture);
+        }
+      }, {key, fixture});
+      await run.evaluate(() => sessionStorage.setItem('pawn-test-defeat', '1'));
+      await run.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
+      await run.waitForFunction(() => window.__pawnActionEvents.includes('mission-defeat-ready'), null, {timeout: 60_000});
+      await run.screenshot({path: outputDir + '/desktop-defeat-restored.png'});
+      await run.keyboard.press('Escape');
+      await run.keyboard.press('z', {delay: 100});
+      if (await run.evaluate(() => window.__pawnActionEvents.includes('player-fired'))) {
+        throw new Error('Terminal mission resumed via Escape');
+      }
+      // Cinematic Game Over automatically returns to the title. Do not
+      // race its timer against navigation: either the defeat scene or the
+      // title may already be active by the time a second reload starts.
+      // First prove that returning to the title preserves the defeated slot.
+      results.phases.push({phase: 'terminal-defeat-restored', actualGodotFixture: true, escapeBlocked: true});
+      await run.waitForFunction(() => window.__pawnActionEvents.includes('menu-ready'), null, {timeout: 60_000});
+      const terminalSave = await run.evaluate(k => ({
+        data: sessionStorage.getItem(k),
+        kind: sessionStorage.getItem(k + ':kind'),
+        route: sessionStorage.getItem('pawn-action:route:v1'),
+      }), key);
+      if (!terminalSave.data || terminalSave.kind !== 'defeat' || terminalSave.route !== 'menu') {
+        throw new Error('Defeat not preserved when returning to title: ' + JSON.stringify({kind: terminalSave.kind, route: terminalSave.route, hasData: Boolean(terminalSave.data)}));
+      }
+      results.phases.push({phase: 'terminal-defeat-menu', saved: true});
+      await run.reload({waitUntil: 'domcontentloaded', timeout: 45_000});
+      await run.waitForFunction(() => window.__pawnActionEvents.includes('menu-ready'), null, {timeout: 60_000});
+      if (await run.evaluate(k => window.__pawnActionEvents.includes('ready') || sessionStorage.getItem(k + ':kind') !== 'defeat' || sessionStorage.getItem(k) === null, key)) {
+        throw new Error('Reload of title lost defeat or launched gameplay');
+      }
+      await run.screenshot({path: outputDir + '/front-menu-defeat-retry.png'});
+      const readyCount = await run.evaluate(() => window.__pawnActionEvents.filter(e => e === 'ready').length);
+      const restoredCount = await run.evaluate(() => window.__pawnActionEvents.filter(e => e === 'mission-restored').length);
+      await run.locator('canvas').focus();
+      await run.keyboard.press('Enter');
+      await run.waitForFunction(n => window.__pawnActionEvents.filter(e => e === 'ready').length > n, readyCount, {timeout: 60_000});
+      if (await run.evaluate(({n, key}) => window.__pawnActionEvents.filter(e => e === 'mission-restored').length !== n || sessionStorage.getItem(key + ':kind') === 'defeat', {n: restoredCount, key})) {
+        throw new Error('Explicit menu retry retained defeated mission');
+      }
+      results.phases.push({phase: 'terminal-defeat-reload', actualGodotFixture: true, secondReload: true, escapeBlocked: true, explicitRetry: true});
+    } else if (process.env.CI) {
+      throw new Error('Missing CI terminal defeat fixture');
+    }
+  } finally {
+    await persistenceContext.close();
+  }
+
   if (pageErrors.length > 0) {
     throw new Error('Mobile JS errors: ' + JSON.stringify(pageErrors));
   }
   console.log(JSON.stringify(results));
 } catch (error) {
   results.error = String(error);
+  results.stack = error?.stack || "";
   console.error(results.error);
   await page.screenshot({ path: outputDir + '/mobile-failure.png' }).catch(() => {});
   process.exitCode = 1;

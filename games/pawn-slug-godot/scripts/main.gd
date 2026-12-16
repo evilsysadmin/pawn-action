@@ -14,6 +14,7 @@ const SetpieceVisual := preload("res://scripts/setpiece_visual.gd")
 const StageGeometryPolicy := preload("res://scripts/stage_geometry_policy.gd")
 const StageManifestLoader := preload("res://scripts/stage_manifest_loader.gd")
 const RuntimeBootstrap := preload("res://scripts/runtime_bootstrap.gd")
+const MissionSession := preload("res://scripts/mission_session.gd")
 const GameOverOverlay := preload("res://scripts/game_over_overlay.gd")
 const MENU_SCENE := "res://front_menu.tscn"
 const GAME_OVER_SECONDS := 4.0
@@ -180,6 +181,8 @@ var extraction_visual
 var environment_visual
 var _parallax_root: Node2D
 var _startup_ready_sent := false
+var _mission_session := MissionSession.new()
+var _mission_gate_shown := false
 var _run_ending := false
 var _returning_to_menu := false
 var _camera_kick := Vector2.ZERO
@@ -230,6 +233,12 @@ func _ready() -> void:
     player.connect("checkpoint_changed", Callable(self, "_on_player_checkpoint_changed"))
     _apply_visual_capture_probe()
     pause_menu.connect("exit_requested", Callable(self, "_on_pause_exit_requested"))
+    pause_menu.connect("new_mission_requested", Callable(self, "_restart_mission"))
+    pause_menu.connect("pause_opened", Callable(self, "_save_on_pause"))
+    _mission_session.start(self)
+    if _mission_session.invalid:
+        set_physics_process(false)
+        player.set_physics_process(false)
     touch_controls.connect("pause_requested", Callable(pause_menu, "toggle_pause"))
     touch_controls.connect("weapon_cycle_requested", Callable(self, "_on_touch_weapon_cycle_requested"))
     _sync_hud()
@@ -404,6 +413,20 @@ func _process(delta: float) -> void:
             return
         _startup_ready_sent = true
         _notify_parent("ready")
+        if _mission_session.invalid:
+            _notify_parent("mission-save-invalid")
+            _show_mission_gate("PARTIDA INCOMPATIBLE", "No se ha podido restaurar la partida. Se conserva el guardado hasta que decidas empezar otra.", "Nueva partida")
+            return
+        if _mission_session.restored:
+            _notify_parent("mission-restored")
+        _mission_session.save_now()
+        if player.is_game_over:
+            _on_player_game_over()
+            return
+
+    if mission_complete:
+        _show_mission_gate("OPERACIÓN COMPLETA", "Misión completada.", "Nueva partida")
+        return
 
     if touch_controls != null and touch_controls.orientation_blocked():
         enemy_projectiles.clear()
@@ -425,6 +448,7 @@ func _process(delta: float) -> void:
     _update_pickups()
     _enforce_boss_arena()
     _check_victory()
+    _mission_session.tick(delta)
     queue_redraw()
 
 func _on_player_fired(origin: Vector2, direction: Vector2, shot: Dictionary) -> void:
@@ -475,6 +499,24 @@ func _on_player_weapon_changed(_weapon_id: String, _ammo_remaining: int) -> void
 func _on_touch_weapon_cycle_requested(step: int) -> void:
     player.cycle_weapon(step)
 
+func _save_on_pause() -> void:
+    _mission_session.save_now()
+
+func _show_mission_gate(title: String, description: String, action: String) -> void:
+    if _mission_gate_shown:
+        return
+    _mission_gate_shown = true
+    touch_controls.release_all()
+    pause_menu.show_mission_gate(title, description, action)
+
+func _restart_mission() -> void:
+    if OS.has_feature("web"):
+        if not _mission_session.reset(self):
+            pause_menu.show_mission_error("No se pudo borrar el guardado. Comprueba el almacenamiento del navegador.")
+        return
+    get_tree().paused = false
+    get_tree().call_deferred("reload_current_scene")
+
 func _on_pause_exit_requested() -> void:
     if not _run_ending:
         _return_to_main_menu()
@@ -491,6 +533,7 @@ func _return_to_main_menu() -> void:
     if _returning_to_menu:
         return
     _returning_to_menu = true
+    _mission_session.leave(self)
     _lock_gameplay_for_menu()
     get_tree().root.set_meta("pawn_action_boot_routed", true)
     # The standalone game stays in the same authenticated Web session.
@@ -572,6 +615,7 @@ func _on_player_game_over() -> void:
     _run_ending = true
     enemy_projectiles.clear()
     thrown_grenades.clear()
+    _mission_session.save_now()
     _lock_gameplay_for_menu()
     $HUD.hide()
     var overlay := GameOverOverlay.new()
@@ -579,6 +623,7 @@ func _on_player_game_over() -> void:
     add_child(overlay)
     overlay.present(clampf(player.global_position.x / maxf(_extraction_x, 1.0), 0.0, 1.0), _reduced_motion)
     _notify_parent("gameover")
+    _notify_parent("mission-defeat-ready")
     # Let the final death pose settle before freezing the battlefield.
     get_tree().create_timer(0.78, true, false, true).timeout.connect(_freeze_finished_run)
     get_tree().create_timer(GAME_OVER_SECONDS, true, false, true).timeout.connect(_return_to_main_menu)
@@ -2762,6 +2807,7 @@ func _check_victory() -> void:
     if extraction_visual != null:
         extraction_visual.set_complete(true)
     player.velocity = Vector2.ZERO
+    _mission_session.save_now()
     _notify_parent("victory")
 
 func _defeat_boss() -> void:

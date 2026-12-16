@@ -1,6 +1,11 @@
 extends CanvasLayer
 
 signal exit_requested
+signal new_mission_requested
+signal pause_opened
+
+var _mission_gate := false
+var _mission_status: Label
 
 const SETTINGS_PATH := "user://pawn_slug_settings.cfg"
 const DEFAULT_VOLUME := 0.85
@@ -84,7 +89,7 @@ func _handle_menu_touch(event: InputEventScreenTouch) -> void:
             target.pressed.emit()
 
 func toggle_pause() -> void:
-    if _transition_locked:
+    if _transition_locked or _mission_gate:
         return
     if _overlay.visible:
         _resume_game()
@@ -95,6 +100,7 @@ func _open_pause_menu() -> void:
     _overlay.visible = true
     _render_main()
     get_tree().paused = true
+    pause_opened.emit()
 
 func _resume_game() -> void:
     get_tree().paused = false
@@ -171,6 +177,25 @@ func _render_main() -> void:
     _content.add_child(_make_button("Controles", _render_controls))
     _content.add_child(_make_button("Salir al menú principal", _request_exit, true))
     resume.grab_focus()
+
+func show_mission_gate(title: String, description: String, action: String) -> void:
+    _mission_gate = true
+    _overlay.visible = true
+    _clear_content()
+    _content.add_child(_section_title(title))
+    _mission_status = Label.new()
+    _mission_status.text = description
+    _mission_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    _content.add_child(_mission_status)
+    var retry := _make_button(action, func(): new_mission_requested.emit())
+    _content.add_child(retry)
+    _content.add_child(_make_button("Salir al menú principal", _request_exit, true))
+    retry.grab_focus()
+    get_tree().paused = true
+
+func show_mission_error(message: String) -> void:
+    if is_instance_valid(_mission_status):
+        _mission_status.text = message
 
 func _render_options() -> void:
     _clear_content()

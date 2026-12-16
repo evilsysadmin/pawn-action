@@ -29,7 +29,7 @@ func _ready() -> void:
         var direct := OS.get_environment("PAWN_SLUG_STAGE")
         if OS.has_feature("web"):
             var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
-            direct = String(bridge.selectedStage()) if bridge != null else ""
+            direct = String(bridge.missionBootStage()) if bridge != null else ""
         for stage in STAGES:
             if direct == stage[0]:
                 _start_stage(direct)
@@ -164,7 +164,15 @@ func _button(value: String, action: Callable, primary: bool = false) -> Button:
 
 func _render_home() -> void:
     _clear_actions()
-    _button("JUGAR", _start_stage.bind("industrial_front_v1"), true)
+    var saved_stage := ""
+    if OS.has_feature("web"):
+        var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+        if bridge != null:
+            saved_stage = String(bridge.missionLastStage())
+    if not saved_stage.is_empty():
+        _stage_button(saved_stage, "", true)
+    else:
+        _button("JUGAR", _start_stage.bind("industrial_front_v1"), true)
     _button("ELEGIR ESCENARIO", _render_stages)
     _button("CONTROLES", _render_controls)
     _buttons[0].grab_focus()
@@ -172,9 +180,38 @@ func _render_home() -> void:
 func _render_stages() -> void:
     _clear_actions()
     for stage in STAGES:
-        _button(String(stage[1]).to_upper(), _start_stage.bind(String(stage[0])))
+        _stage_button(String(stage[0]), String(stage[1]).to_upper())
     _button("VOLVER", _render_home)
     _buttons[0].grab_focus()
+
+func _stage_button(stage: String, label: String, primary: bool = false) -> void:
+    var kind := ""
+    if OS.has_feature("web"):
+        var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+        if bridge != null:
+            kind = String(bridge.missionKind(stage))
+    var prefix := ""
+    match kind:
+        "active": prefix = "CONTINUAR"
+        "defeat": prefix = "REINTENTAR"
+        "victory": prefix = "NUEVA PARTIDA"
+    if label.is_empty():
+        for entry in STAGES:
+            if entry[0] == stage:
+                label = String(entry[1]).to_upper()
+                break
+    var value := label if prefix.is_empty() else prefix + " · " + label
+    var action := _start_stage.bind(stage)
+    if kind in ["defeat", "victory"]:
+        action = _retry_stage.bind(stage)
+    _button(value, action, primary)
+
+func _retry_stage(stage: String) -> void:
+    if OS.has_feature("web"):
+        var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+        if bridge == null or not bool(bridge.discardMission(stage)):
+            return
+    _start_stage(stage)
 
 func _render_controls() -> void:
     _clear_actions()

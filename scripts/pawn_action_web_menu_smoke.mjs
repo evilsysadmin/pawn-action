@@ -28,6 +28,8 @@ try {
   // The actual menu owns keyboard focus; Enter activates the focused Play button.
   await page.keyboard.press('Enter');
   await waitEvent('ready');
+  await page.reload({waitUntil: 'domcontentloaded', timeout: 45000});
+  await waitEvent('mission-restored');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(250);
   await page.screenshot({ path: output + '/pause-return-menu.png' });
@@ -36,11 +38,20 @@ try {
     await page.waitForTimeout(80);
   }
   await page.keyboard.press('Enter');
-  await waitEvent('menu-ready', 1);
+  await waitEvent('menu-ready');
   await page.waitForTimeout(200);
   await page.screenshot({ path: output + '/front-menu-return.png' });
   if (await eventCount('exit')) throw new Error('Local exit escaped to legacy launcher');
   if (page.url() !== url.href) throw new Error('Returning to menu navigated/reloaded Web host');
+  await page.reload({waitUntil: 'domcontentloaded', timeout: 45000});
+  await waitEvent('menu-ready');
+  if (await eventCount('ready')) throw new Error('Menu reload silently launched gameplay');
+  await page.keyboard.press('Enter');
+  await waitEvent('mission-restored');
+  await page.keyboard.press('Escape');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await waitEvent('menu-ready', 1);
   await page.setViewportSize({ width: 915, height: 412 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: output + '/front-menu-landscape.png' });
