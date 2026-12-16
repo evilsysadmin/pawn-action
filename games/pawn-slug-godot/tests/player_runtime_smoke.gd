@@ -13,6 +13,18 @@ class WeaponArtProbe extends Node2D:
     func set_weapon(id: String) -> void:
         selected = id
 
+# Rendering stub only: the actual Player physics, input edges, collisions and
+# landing signal run without downloading the remote sprite atlases.
+class JumpArtProbe extends Node2D:
+    func body_ready() -> bool:
+        return true
+    func set_combat_state(_hurt: float, _invuln: float, _dead: bool, _death_progress: float) -> void:
+        pass
+    func set_aim_direction(_direction: Vector2) -> void:
+        pass
+    func update_visual(_delta: float, _speed: float, _grounded: bool, _crouching: bool, _landed: bool, _vertical_speed: float, _facing: float, _fired: bool) -> void:
+        pass
+
 var _failures: Array[String] = []
 
 func _initialize() -> void:
@@ -68,6 +80,53 @@ func _run() -> void:
     _static_rect(world, "Floor", Vector2(0.0, 200.0), Vector2(800.0, 40.0))
     var player = _make_player(world, Vector2(0.0, 137.0))
     await physics_frame
+
+    # Complete a real jump on a clear floor, not merely its ascending arc.
+    # Holding JUMP must neither levitate nor generate a new jump on landing.
+    var jump_player = _make_player(world, Vector2(-180.0, 137.0))
+    var jump_art := JumpArtProbe.new()
+    jump_player.add_child(jump_art)
+    jump_player._art = jump_art
+    var jump_touch := TouchControls.new()
+    jump_player._touch_controls = jump_touch
+    jump_player.set_physics_process(true)
+    for _frame in range(10):
+        await physics_frame
+    _expect(jump_player.is_on_floor(), "jump probe starts grounded")
+    var grounded_y: float = jump_player.global_position.y
+    var peak_y := grounded_y
+    var landings: Array[float] = []
+    jump_player.landed.connect(func(intensity: float) -> void: landings.append(intensity))
+    jump_touch._jump = true
+    for _frame in range(90):
+        await physics_frame
+        peak_y = minf(peak_y, jump_player.global_position.y)
+    var full_height := grounded_y - peak_y
+    _expect(full_height >= 80.0 and full_height <= 160.0,
+        "held jump has bounded useful elevation")
+    _expect(jump_player.is_on_floor() and absf(jump_player.global_position.y - grounded_y) < 1.0
+        and absf(jump_player.velocity.y) < 1.0, "held jump returns to the original floor without hovering")
+    _expect(landings.size() == 1, "holding jump does not retrigger on landing")
+    jump_touch._jump = false
+    for _frame in range(3):
+        await physics_frame
+    jump_touch._jump = true
+    var tap_peak_y := grounded_y
+    for _frame in range(6):
+        await physics_frame
+        tap_peak_y = minf(tap_peak_y, jump_player.global_position.y)
+    jump_touch._jump = false
+    for _frame in range(75):
+        await physics_frame
+        tap_peak_y = minf(tap_peak_y, jump_player.global_position.y)
+    var tap_height := grounded_y - tap_peak_y
+    _expect(tap_height > 20.0 and tap_height < full_height, "release produces a shorter jump")
+    _expect(jump_player.is_on_floor() and absf(jump_player.global_position.y - grounded_y) < 1.0
+        and landings.size() == 2, "short jump lands and settles exactly once")
+    jump_player.set_physics_process(false)
+    jump_player._touch_controls = null
+    jump_touch.free()
+    jump_player.queue_free()
 
     # A full-height side-scroller follows X, never the jump arc. Exercise
     # the real camera script on a movable parent independently of atlas I/O.

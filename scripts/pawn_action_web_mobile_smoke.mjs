@@ -382,6 +382,44 @@ try {
     } else if (process.env.CI) {
       throw new Error('Missing CI terminal defeat fixture');
     }
+    // Test the production storage transport with a real browser Storage
+    // implementation and injected failure only for the terminal payload.
+    // The Godot defeat fixture above covers the normal gameplay lifecycle.
+    // Use an otherwise unused stage slot; never touch the actual active run.
+    const fault = await run.evaluate(() => {
+      const bridge = window.pawnActionBridge;
+      const stage = 'harbor_raid_v1';
+      const key = 'pawn-action:mission:v1:' + stage;
+      const old = 'active-fixture';
+      const payload = 'terminal-fixture';
+      const originalSet = Storage.prototype.setItem;
+      const seed = bridge.loadMission(stage) === 'missing' && bridge.saveMission(stage, old, 'active');
+      let fenced, writeFailed, kind, stored, route, loaded, cleared, fresh;
+      try {
+        Storage.prototype.setItem = function(k, value) {
+          if (k === key && value === payload) throw new DOMException('Injected quota failure', 'QuotaExceededError');
+          return originalSet.call(this, k, value);
+        };
+        fenced = bridge.fenceTerminalMission(stage, 'defeat');
+        writeFailed = !bridge.saveMission(stage, payload, 'defeat');
+        kind = bridge.missionKind(stage);
+        stored = sessionStorage.getItem(key);
+        route = bridge.missionBootStage();
+        loaded = bridge.loadMission(stage);
+        cleared = bridge.discardMission(stage);
+        fresh = bridge.loadMission(stage) === 'missing';
+      } finally {
+        Storage.prototype.setItem = originalSet;
+      }
+      return {seed, fenced, writeFailed, kind, stored, route, loaded, cleared, fresh};
+    });
+    if (!fault.seed || !fault.fenced || !fault.writeFailed || fault.kind !== 'defeat' ||
+        fault.stored !== 'pawn-action-terminal-pending:defeat' ||
+        fault.route !== '' || fault.loaded !== 'saved:pawn-action-terminal-pending:defeat' ||
+        !fault.cleared || !fault.fresh) {
+      throw new Error('Terminal quota failure left an unsafe resume: ' + JSON.stringify(fault));
+    }
+    results.phases.push({phase: 'terminal-storage-fault', oldActiveInvalidated: true, explicitRetry: true});
   } finally {
     await persistenceContext.close();
   }

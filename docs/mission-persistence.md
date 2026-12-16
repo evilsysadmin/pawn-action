@@ -29,6 +29,10 @@ The new main menu and cinematic Game Over are preserved. The same-tab route mark
 
 Preserve the merged horizontal-only camera and its full-HD/ultrawide viewport gates. Terminal browser evidence proved active reload and the first restored Game Over; the next wait raced the cinematic auto-return. Test the actual contract deterministically: wait for the title, assert that the stored defeat and route survive, reload the title without starting gameplay, then retry explicitly. Report the individual phases and stack on failure. No runtime defeat semantics are relaxed.
 
+## Terminal storage fault containment
+
+Before capturing a final defeat or victory, replace the previous active payload in its existing slot with a tiny terminal-pending marker. The successful full snapshot replaces the marker. If encoding or the larger write fails, the marker cannot decode as an active run, the title offers explicit Retry/New Game, and same-tab reload routes to the title. On quota failure when writing the marker, remove the old active slot and try the marker once more. Complete browser-storage unavailability cannot guarantee durability; retain the existing visible save-failure status. The browser smoke injects a quota failure against the real production bridge after seeding an active slot and asserts that no old active payload survives, the marker is terminal, and explicit discard allows a fresh start. This is separate from the existing real Godot terminal lifecycle test.
+
 ## Explicit new game from the title
 
 With an active saved mission, the home menu offers New Game below Continue. Confirmation defaults to Cancel; accepting discards only the selected stage and launches a fresh Godot scene. Browser smoke verifies cancel leaves the exact snapshot untouched and confirm starts fresh without a document navigation.
