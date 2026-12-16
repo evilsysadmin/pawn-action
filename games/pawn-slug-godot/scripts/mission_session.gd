@@ -8,6 +8,7 @@ var _callback
 var _runtime
 var _revision := ""
 var _elapsed := 0.0
+var _terminal_fenced := false
 var enabled := false
 var restored := false
 var invalid := false
@@ -34,6 +35,7 @@ func start(runtime) -> void:
             return
         restored = true
         saved = true
+        _terminal_fenced = runtime.player.is_game_over or runtime.mission_complete
     elif result != "missing":
         invalid = true
         return
@@ -58,14 +60,21 @@ func save_now() -> bool:
     if runtime == null or not runtime._startup_ready_sent:
         return false
     _elapsed = 0.0
+    var kind := "defeat" if runtime.player.is_game_over else ("victory" if runtime.mission_complete else "active")
+    # Fence the previous active save before capture/encode, not only after
+    # a successful terminal payload write. A smaller marker fits even when
+    # the complete terminal snapshot exceeds the remaining storage quota.
+    if kind != "active" and not _terminal_fenced:
+        _terminal_fenced = bool(_bridge.fenceTerminalMission(runtime._stage_id, kind))
     var state := Snapshot.capture(runtime)
     var encoded := Snapshot.encode(state, runtime._stage_id, _revision)
     if encoded.is_empty():
         saved = false
         _bridge.missionStatus("failed")
         return false
-    var kind := "defeat" if runtime.player.is_game_over else ("victory" if runtime.mission_complete else "active")
     saved = bool(_bridge.saveMission(runtime._stage_id, encoded, kind))
+    if saved and kind != "active":
+        _terminal_fenced = true
     _bridge.missionStatus("saved" if saved else "failed")
     return saved
 

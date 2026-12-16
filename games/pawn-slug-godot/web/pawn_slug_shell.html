@@ -284,6 +284,31 @@
       const routeKey = 'pawn-action:route:v1';
       const lastKey = 'pawn-action:last-stage:v1';
       const kindKey = stage => missionKey(stage) + ':kind';
+      const terminalMarker = kind => 'pawn-action-terminal-pending:' + kind;
+      const terminalKind = data => data === terminalMarker('defeat') ? 'defeat'
+        : data === terminalMarker('victory') ? 'victory' : '';
+      // Replace the previous active snapshot in the same slot before encoding
+      // or writing a terminal snapshot. A failed large write cannot resurrect it.
+      const fenceTerminalMission = (stage, kind) => {
+        if (!validStage(stage) || !missionEnabled() || !['defeat', 'victory'].includes(kind)) return false;
+        const key = missionKey(stage);
+        const marker = terminalMarker(kind);
+        try {
+          sessionStorage.setItem(key, marker);
+          return true;
+        } catch (_) {
+          // Removing the old active payload frees quota. If storage is wholly
+          // inaccessible, the caller must report failure; no durability claim.
+          try {
+            sessionStorage.removeItem(key);
+            sessionStorage.setItem(key, marker);
+            return true;
+          } catch (_) {
+            try { sessionStorage.setItem(routeKey, 'menu'); } catch (_) {}
+            return false;
+          }
+        }
+      };
       const missionEnabled = () => !(typeof window.__pawnSlugVisualProbeX === 'number' ||
         typeof window.__pawnSlugVisualProbeCalmRadius === 'number' ||
         Boolean(window.__pawnSlugVisualProbeWeapon));
@@ -303,14 +328,21 @@
           try {
             const route = sessionStorage.getItem(routeKey);
             if (route === 'menu') return '';
-            if (validStage(route)) return route;
+            if (validStage(route)) {
+              if (terminalKind(sessionStorage.getItem(missionKey(route)))) return '';
+              return route;
+            }
           } catch (_) {}
         }
         return new URLSearchParams(window.location.search).get('stage') || '';
       };
       const missionKind = stage => {
         try {
-          if (!validStage(stage) || !sessionStorage.getItem(missionKey(stage))) return '';
+          if (!validStage(stage)) return '';
+          const data = sessionStorage.getItem(missionKey(stage));
+          if (!data) return '';
+          const pending = terminalKind(data);
+          if (pending) return pending;
           const kind = sessionStorage.getItem(kindKey(stage));
           return ['active', 'defeat', 'victory'].includes(kind) ? kind : 'active';
         } catch (_) { return ''; }
@@ -346,8 +378,11 @@
         if (missionResetting || !validStage(stage) || !missionEnabled() ||
             typeof data !== 'string' || !data.length || data.length > 524288) return false;
         try {
+          // If terminal metadata fails, keep the pending fence rather than
+          // replace it with a payload whose old active label could survive.
+          if (kind !== 'active') sessionStorage.setItem(kindKey(stage), kind);
           sessionStorage.setItem(missionKey(stage), data);
-          sessionStorage.setItem(kindKey(stage), kind);
+          if (kind === 'active') sessionStorage.setItem(kindKey(stage), kind);
           sessionStorage.setItem(lastKey, stage);
           lastMissionWriteOk = true;
         } catch (_) {}
@@ -385,7 +420,7 @@
         if (document.hidden) flushMission();
       });
       window.pawnActionBridge = Object.freeze({
-        missionEnabled, loadMission, saveMission, resetMission, missionStatus,
+        missionEnabled, loadMission, saveMission, resetMission, missionStatus, fenceTerminalMission,
         missionBootStage, missionKind, missionLastStage, leaveMission, discardMission,
         setMissionSaveCallback: callback => { missionCallback = callback; },
         isTouchDevice,
