@@ -1,0 +1,54 @@
+name: Signal Pawn Action staging after green main CI
+on:
+  workflow_run:
+    workflows: ["Pawn Action · Godot / Web CI"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: pawn-action-infra-signal-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  signal:
+    if: >-
+      github.repository == 'evilsysadmin/pawn-action' &&
+      github.event.workflow_run.head_repository.full_name == 'evilsysadmin/pawn-action' &&
+      github.event.workflow_run.repository.full_name == 'evilsysadmin/pawn-action' &&
+      github.event.workflow_run.path == '.github/workflows/godot-web.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Wake the existing Pawn staging release
+        env:
+          SOURCE_READ_TOKEN: ${{ github.token }}
+          INFRA_ACTIONS_TOKEN: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test -n "$INFRA_ACTIONS_TOKEN" || { echo '::error::SHADOWOPS_INFRA_ACTIONS_TOKEN missing'; exit 1; }
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          for attempt in 1 2 3 4 5; do
+            if current="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api repos/evilsysadmin/pawn-action/commits/main --jq .sha 2>"$tmp/err")"; then
+              [[ "$current" =~ ^[a-f0-9]{40}$ ]]
+              if [[ "$current" != "$SOURCE_SHA" ]]; then
+                echo "PAWN_ACTION_SIGNAL_SUPERSEDED source=$SOURCE_SHA"
+                exit 0
+              fi
+              if GH_TOKEN="$INFRA_ACTIONS_TOKEN" gh workflow run pawn-action-private-release.yml \
+                  --repo evilsysadmin/shadowops-infra --ref main \
+                  -f operation=release -f source_sha="$SOURCE_SHA" >"$tmp/out" 2>"$tmp/err"; then
+                echo "PAWN_ACTION_STAGING_WAKEUP_REQUESTED source_sha=$SOURCE_SHA"
+                exit 0
+              else rc=$?; fi
+            else rc=$?; fi
+            cat "$tmp/err" >&2
+            if ! grep -Eq '^gh: .*\(HTTP (429|502|503|504)\)[[:space:]]*$' "$tmp/err" || (( attempt == 5 )); then exit "$rc"; fi
+            sleep $(( (1 << attempt) + RANDOM % 3 ))
+          done
