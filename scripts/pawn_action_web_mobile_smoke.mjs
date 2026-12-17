@@ -120,6 +120,47 @@ async function grenadeViaTouch() {
   return {target, throws: after.grenades - before.grenades, unwantedShots: 0};
 }
 
+// Real browser multi-touch: two independent contacts must reach the actual
+// exported Godot runtime; cancelling the gesture must release both holds.
+async function simultaneousFireAndGrenade() {
+  const fire = await expandedTarget(90, 88);
+  const grenade = await expandedTarget(84, 173);
+  const before = await actionCounts();
+  const client = await context.newCDPSession(page);
+  let after;
+  try {
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{id: 1, x: fire.x, y: fire.y},
+        {id: 2, x: grenade.x, y: grenade.y}],
+    });
+    try {
+      await page.waitForFunction(counts => {
+        const events = window.__pawnActionEvents;
+        return events.filter(e => e === 'player-fired').length > counts.shots &&
+          events.filter(e => e === 'grenade-thrown').length > counts.grenades;
+      }, before, {timeout: 5000});
+      after = await actionCounts();
+    } finally {
+      await client.send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
+    }
+  } finally {
+    await client.detach();
+  }
+  // Allow the event bridge to deliver anything already emitted, then prove
+  // no further shot occurs with the fingers cancelled.
+  await page.waitForTimeout(250);
+  const settled = await actionCounts();
+  await page.waitForTimeout(700);
+  const idle = await actionCounts();
+  if (idle.shots !== settled.shots || idle.grenades !== settled.grenades) {
+    throw new Error('Cancelled multi-touch left a held action: ' + JSON.stringify({settled, idle}));
+  }
+  const recovered = await fireViaTouch();
+  return {fire, grenade, shots: after.shots - before.shots,
+    throws: after.grenades - before.grenades, cancelReleased: true,
+    recoveryShots: recovered.shots};
+}
+
 // Hybrid touchscreen + physical mouse: an actual browser mouse must still
 // fire on the canvas, even when the virtual mobile buttons are active.
 // This detects the earlier regression where _mouse_can_fire() blocked all
@@ -206,6 +247,8 @@ try {
   results.phases.push({ phase: 'reload', ...await boot({ reload: true }) });
   results.phases.push({ phase: 'touch-fire-after-reload', ...await fireViaTouch() });
   await page.screenshot({ path: outputDir + '/mobile-landscape-reload.png' });
+  results.phases.push({ phase: 'simultaneous-fire-grenade-cancel',
+    ...await simultaneousFireAndGrenade() });
 
   // A desktop window must fill wide and tall layouts, including live resize.
   const desktopContext = await browser.newContext({ viewport: {width: 1600, height: 800}, deviceScaleFactor: 1 });
