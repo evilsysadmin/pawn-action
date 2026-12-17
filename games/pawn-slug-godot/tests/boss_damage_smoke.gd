@@ -83,6 +83,52 @@ func _capture_explosion_stages(capture_dir: String) -> void:
         _expect(image.save_png(capture_dir.path_join("native-explosion-stages.png")) == OK, "Save explosion visual stages")
     scene.free()
 
+func _draw_supply_gallery(canvas: Node2D) -> void:
+    var art = preload("res://scripts/pickup_visual.gd")
+    for i in range(art.KINDS.size()):
+        var x := 128.0 + float(i) * 256.0
+        # First row at actual logical gameplay size, second enlarged 3x for inspection.
+        art.draw_effect(canvas, Vector2(x, 225), art.KINDS[i])
+        canvas.draw_set_transform(Vector2(x, 495), 0.0, Vector2(3, 3))
+        art.draw_effect(canvas, Vector2.ZERO, art.KINDS[i])
+        canvas.draw_set_transform(Vector2.ZERO)
+
+func _capture_supply_cases(capture_dir: String) -> void:
+    var scene := Node2D.new()
+    root.add_child(scene)
+    var backdrop := ColorRect.new()
+    backdrop.size = Vector2(1280, 720)
+    backdrop.color = Color("192226")
+    scene.add_child(backdrop)
+    var canvas := Node2D.new()
+    canvas.draw.connect(_draw_supply_gallery.bind(canvas))
+    scene.add_child(canvas)
+    var titles := ["AMETRALLADORA", "ESCOPETA", "PANZERFAUST", "GRANADAS", "BOTIQUÍN"]
+    for i in range(titles.size()):
+        var label := Label.new()
+        label.text = titles[i]
+        label.position = Vector2(30 + i * 256, 110)
+        label.add_theme_font_size_override("font_size", 18)
+        scene.add_child(label)
+    await RenderingServer.frame_post_draw
+    var image := root.get_texture().get_image()
+    _expect(image != null and not image.is_empty(), "Rendered supply case evidence available")
+    if image != null and not image.is_empty():
+        # A nonempty viewport is not evidence that the actual prop rendered.
+        # Check the center of every case at both gameplay and enlarged scale.
+        for i in range(titles.size()):
+            var cx := 128 + i * 256
+            for cy in [225, 495]:
+                var visible_pixels := 0
+                for yy in range(int(cy) - 8, int(cy) + 9):
+                    for xx in range(cx - 10, cx + 11):
+                        var color := image.get_pixel(xx, yy)
+                        if maxf(color.r, maxf(color.g, color.b)) > 0.25:
+                            visible_pixels += 1
+                _expect(visible_pixels >= 20, "Rendered supply case %s at y=%d" % [titles[i], cy])
+        _expect(image.save_png(capture_dir.path_join("native-supply-cases.png")) == OK, "Save supply case gallery")
+    scene.free()
+
 func _run() -> void:
     var gallery := Node2D.new()
     root.add_child(gallery)
@@ -140,5 +186,6 @@ func _run() -> void:
     if not capture_dir.is_empty():
         await _capture_enemy_health(capture_dir)
         await _capture_explosion_stages(capture_dir)
+        await _capture_supply_cases(capture_dir)
     print("PANZER_ROOK_DAMAGE_SMOKE failures=", failures)
     quit(1 if failures else 0)
