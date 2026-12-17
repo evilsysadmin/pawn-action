@@ -103,6 +103,79 @@ func _capture_boss_hud() -> void:
     _check(hud._objective_fill.color == Color("f2b063"), "Critical boss armor tint displayed")
     await _capture("native-hud-boss-critical.png")
 
+func _opaque_foot_line(cell: Image) -> int:
+    for y in range(cell.get_height() - 1, (cell.get_height() >> 1) - 1, -1):
+        var opaque_pixels := 0
+        for x in range(cell.get_width()):
+            if cell.get_pixel(x, y).a >= 0.5:
+                opaque_pixels += 1
+        if opaque_pixels >= 3:
+            return y + 1
+    return -1
+
+func _capture_ground_contact(game, player: CharacterBody2D) -> void:
+    var art = player.get_node_or_null("MatthiasArt")
+    var sprite := player.get_node_or_null("MatthiasArt/FacingRoot/FxRoot/CanonicalBody") as AnimatedSprite2D
+    var collision := player.get_node_or_null("CollisionShape2D") as CollisionShape2D
+    if art == null or sprite == null or collision == null:
+        _check(false, "Missing real player visual or collision geometry")
+        return
+    var settled := 0
+    for tick in range(120):
+        await physics_frame
+        if player.is_on_floor() and sprite.animation == &"idle" and absf(player.velocity.y) < 1.0:
+            settled += 1
+            if settled >= 5:
+                break
+        else:
+            settled = 0
+    await _capture("native-matthias-ground-contact.png")
+    _check(settled >= 5, "Matthias never settled into a grounded idle pose")
+    if settled < 5:
+        return
+    var generation := String(art.atlas_generation())
+    _check(generation == "strict-v6-polished", "Grounding capture must use the verified v6 pistol atlas, got " + generation)
+    _check(art.atlas_sha256() == "f07fa7f1493e27ebbe7d5734e9389e08e69d911ff53a5365048dc15cfd44bfbf", "Native v6 pistol source hash differs")
+    var shape := collision.shape as RectangleShape2D
+    if shape == null or sprite.sprite_frames == null:
+        _check(false, "Missing grounded player shape or SpriteFrames")
+        return
+    var collision_foot := collision.to_global(Vector2(0.0, shape.size.y * 0.5)).y
+    var floor_y := float(game._floor_y)
+    _check(absf(collision_foot - floor_y) <= 2.0, "Spawn collision foot differs from visible floor")
+    var count := sprite.sprite_frames.get_frame_count(&"idle")
+    _check(count > 0, "No authored idle frames")
+    if count <= 0:
+        return
+    var first := sprite.sprite_frames.get_frame_texture(&"idle", 0) as AtlasTexture
+    if first == null or first.atlas == null:
+        _check(false, "Idle frames do not reference the loaded atlas")
+        return
+    var source := first.atlas.get_image()
+    if source == null or source.is_empty():
+        _check(false, "Cannot read actual canonical atlas pixels")
+        return
+    for index in range(count):
+        var frame := sprite.sprite_frames.get_frame_texture(&"idle", index) as AtlasTexture
+        if frame == null or frame.atlas != first.atlas:
+            _check(false, "Idle frame does not share the canonical bank")
+            continue
+        var region := Rect2i(frame.region)
+        var cell := source.get_region(region)
+        var foot_line := _opaque_foot_line(cell)
+        if foot_line < 0:
+            _check(false, "No opaque boot line in idle frame %d" % index)
+            continue
+        var local_foot := Vector2(0.0, float(foot_line)) + sprite.offset
+        if sprite.centered:
+            local_foot.y -= frame.get_size().y * 0.5
+        var visual_foot := sprite.to_global(local_foot).y
+        var gap := collision_foot - visual_foot
+        print("MATTHIAS_GROUND_CONTACT generation=%s frame=%d/%d floor=%.2f collision_foot=%.2f visual_foot=%.2f gap=%.2f alpha_line=%d" % [
+            generation, index, count, floor_y, collision_foot, visual_foot, gap, foot_line
+        ])
+        _check(absf(gap) <= 6.0, "Idle frame %d visual boot gap %.2f exceeds 6 world pixels" % [index, gap])
+
 func _run() -> void:
     await _setpiece_evidence()
     root.set_meta("pawn_action_boot_routed", true)
@@ -131,6 +204,7 @@ func _run() -> void:
         if not player.visual_ready():
             quit(1)
             return
+        await _capture_ground_contact(game, player)
     player.lives = 2
     player.invuln_remaining = 0.0
     player.take_damage(player.hp)

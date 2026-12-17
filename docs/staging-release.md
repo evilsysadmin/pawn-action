@@ -5,7 +5,7 @@ The standard notification and routing logic lives in
 This repository only subscribes to completion of the Godot/Web CI workflow
 and calls the reviewed pinned Infra reusable workflow. Do not copy the shared
 publisher or routing logic back into the game. Change the pin after Infra
-review and CI; the exact shared candidate is tracked by Infra #1079.
+review and CI; the serialized-release pilot is tracked by Infra #1113. See the [common queue contract](https://github.com/evilsysadmin/shadowops-infra/blob/main/docs/game-deployment-queue.md). A green exact main-history SHA is eligible even when a newer commit has arrived. Infra serializes staging mutations, validates the live predecessor and refuses downgrades. Delivery is proven only by the live exact-SHA receipt, not by notification success.
 
 The approved dispatch credential is passed as `SHADOWOPS_INFRA_ACTIONS_TOKEN`;
 its availability and Actions-write scope on Infra must be confirmed. No new

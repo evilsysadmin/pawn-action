@@ -244,6 +244,7 @@ func _ready() -> void:
     touch_controls.connect("weapon_cycle_requested", Callable(self, "_on_touch_weapon_cycle_requested"))
     _sync_hud()
     queue_redraw()
+    RuntimeBootstrap.report_ground_contact_probe(player, _floor_y)
 
 func _selected_stage_id() -> String:
     if get_tree().root.has_meta("pawn_action_next_stage"):
@@ -2765,6 +2766,16 @@ func _update_enemy_projectiles(delta: float) -> void:
         ):
             enemy_projectiles.remove_at(index)
 
+func _pickup_quantity(kind: String) -> int:
+    match kind:
+        "grenade":
+            return int(player.grenades)
+        "medkit":
+            return int(player.hp)
+        _:
+            var slot: Dictionary = player.arsenal.get(kind, {})
+            return maxi(0, int(slot.get("ammo", 0)))
+
 func _update_pickups() -> void:
     if player.dead or player.is_game_over:
         return
@@ -2778,6 +2789,7 @@ func _update_pickups() -> void:
             continue
 
         var kind := String(pickup["type"])
+        var before := _pickup_quantity(kind)
         var taken_now := false
         match kind:
             "grenade":
@@ -2793,6 +2805,9 @@ func _update_pickups() -> void:
         pickup["taken"] = true
         pickups[index] = pickup
         combat_audio.play_pickup()
+        var hud = get_node_or_null("HUD")
+        if hud != null:
+            hud.show_pickup(kind, maxi(0, _pickup_quantity(kind) - before))
         _notify_parent("%s-pickup" % ("weapon" if kind in ["machinegun", "shotgun", "panzerfaust"] else kind))
 
 func _enforce_boss_arena() -> void:

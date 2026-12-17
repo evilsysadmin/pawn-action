@@ -14,6 +14,9 @@ const MAX_HUD_SCALE := 1.35
 const MIN_RENDER_SCALE := 0.80
 const METER_WIDTH := 224.0
 const STATUS_SIZE := Vector2(304.0, 100.0)
+const PICKUP_SIZE := Vector2(304.0, 30.0)
+const PICKUP_SECONDS := 1.65
+const PICKUP_FADE_SECONDS := 0.30
 const OBJECTIVE_SIZE := Vector2(250.0, 72.0)
 const GOLD := Color("d7b478")
 const MUTED := Color("a4adae")
@@ -38,6 +41,9 @@ var _objective: Label
 var _objective_track: ColorRect
 var _objective_fill: ColorRect
 var _boss_ticks: Array[ColorRect] = []
+var _pickup_panel: Panel
+var _pickup_label: Label
+var _pickup_remaining := 0.0
 var _last_signature := ""
 
 func _ready() -> void:
@@ -51,12 +57,14 @@ func _ready() -> void:
             legacy.hide()
     _build_status()
     _build_objective()
+    _build_pickup_notice()
     get_viewport().size_changed.connect(_layout)
     _layout()
     _refresh(true)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
     _refresh(false)
+    _advance_pickup_notice(delta)
 
 func _panel(node_name: String, dimensions: Vector2) -> Panel:
     var panel := Panel.new()
@@ -156,6 +164,37 @@ func _build_objective() -> void:
         tick.hide()
         _boss_ticks.append(tick)
 
+func _build_pickup_notice() -> void:
+    _pickup_panel = _panel("PickupNotice", PICKUP_SIZE)
+    _pickup_label = _label(_pickup_panel, "PickupText", "", Rect2(12, 3, 280, 24), 14, GOLD)
+    _pickup_panel.hide()
+
+# Called only by successful world pickup collection, never weapon selection
+# or snapshot restoration. One slot intentionally replaces older notices.
+func show_pickup(kind: String, gained: int) -> void:
+    if kind == "medkit":
+        _pickup_label.text = "+%d SALUD" % gained if gained > 0 else "SALUD COMPLETA"
+        _pickup_label.add_theme_color_override("font_color", Color("8ec69a") if gained > 0 else MUTED)
+    elif kind == "grenade" and gained > 0:
+        _pickup_label.text = "+%d GRANADAS" % gained
+        _pickup_label.add_theme_color_override("font_color", GOLD)
+    elif WEAPON_LABELS.has(kind) and gained > 0:
+        _pickup_label.text = "+%d MUNICIÓN · %s" % [gained, WEAPON_LABELS[kind]]
+        _pickup_label.add_theme_color_override("font_color", GOLD)
+    else:
+        return
+    _pickup_remaining = PICKUP_SECONDS
+    _pickup_panel.modulate.a = 1.0
+    _pickup_panel.show()
+
+func _advance_pickup_notice(delta: float) -> void:
+    if _pickup_remaining <= 0.0:
+        return
+    _pickup_remaining = maxf(0.0, _pickup_remaining - delta)
+    _pickup_panel.modulate.a = clampf(_pickup_remaining / PICKUP_FADE_SECONDS, 0.0, 1.0)
+    if _pickup_remaining <= 0.0:
+        _pickup_panel.hide()
+
 # Keep small-screen lettering readable without enlarging the world or touch
 # controls. Logical canvas sizes and actual window sizes may differ.
 func _hud_scale(view_size: Vector2, window_size: Vector2) -> float:
@@ -178,6 +217,11 @@ func _layout() -> void:
         maxf(MARGIN, view_size.x - MARGIN - OBJECTIVE_SIZE.x * hud_scale) if fits else MARGIN,
         MARGIN if fits else MARGIN + STATUS_SIZE.y * hud_scale + 8.0
     )
+    _pickup_panel.scale = Vector2.ONE * hud_scale
+    var pickup_y := _status.position.y + STATUS_SIZE.y * hud_scale + 6.0
+    if not fits:
+        pickup_y = _objective_panel.position.y + OBJECTIVE_SIZE.y * hud_scale + 6.0
+    _pickup_panel.position = Vector2(MARGIN, pickup_y)
 
 # The loaded stage, not the first map's coordinates, owns the route.
 # Floor intermediate percentages so 100% is never displayed before extraction.
