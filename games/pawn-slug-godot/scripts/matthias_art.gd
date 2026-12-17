@@ -525,7 +525,11 @@ func _claim_crouch_preview_bank(weapon_id: String, origin: String) -> SpriteFram
 func _ensure_crouch_preview(weapon_id: String) -> void:
     if not OS.has_feature("web") or not is_inside_tree():
         return
-    var origin := str(JavaScriptBridge.eval("window.location.origin"))
+    # Protected staging permits WASM, not JavaScript string evaluation.
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    if bridge == null:
+        return
+    var origin := str(bridge.currentOrigin())
     var frames := _claim_crouch_preview_bank(weapon_id, origin)
     if frames == null:
         return

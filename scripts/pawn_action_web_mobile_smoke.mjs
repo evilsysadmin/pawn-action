@@ -31,8 +31,19 @@ await enforceProtectedPolicy(context);
 const page = await context.newPage();
 const pageErrors = [];
 page.on('pageerror', (error) => pageErrors.push(String(error)));
+// Godot may catch a JS eval failure without emitting pageerror. Never let
+// the protected document silently lose art or other bridge functionality.
+page.on('console', message => {
+  if (/refused to evaluate a string|unsafe-eval.*content security policy|content security policy.*unsafe-eval/i.test(message.text())) {
+    pageErrors.push('Forbidden JS evaluation: ' + message.text());
+  }
+});
 await page.addInitScript(() => {
   window.__pawnActionEvents = [];
+  window.__pawnActionEvalViolations = [];
+  window.addEventListener('securitypolicyviolation', event => {
+    if (event.blockedURI === 'eval') window.__pawnActionEvalViolations.push(event.effectiveDirective);
+  });
   window.addEventListener('message', (event) => {
     if (event.data?.source === 'pawn-slug-godot') {
       window.__pawnActionEvents.push(String(event.data.type || ''));
@@ -56,7 +67,12 @@ async function boot({ reload = false } = {}) {
     width: innerWidth,
     height: innerHeight,
     events: window.__pawnActionEvents,
+    bridgeOrigin: window.pawnActionBridge?.currentOrigin(),
+    evalViolations: window.__pawnActionEvalViolations,
   }));
+  if (status.bridgeOrigin !== new URL(indexUrl).origin || status.evalViolations.length) {
+    throw new Error('Protected origin bridge failed: ' + JSON.stringify(status));
+  }
   if (status.touch < 1 || status.width <= status.height) {
     throw new Error('Invalid mobile landscape context: ' + JSON.stringify(status));
   }
