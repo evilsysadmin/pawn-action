@@ -35,7 +35,7 @@ def inventory(root: Path) -> dict:
                     # The origin constant is not itself an asset. Inventory the
                     # four exact content-addressed protected requests separately.
                     match = re.search(r'const CROUCH_PREVIEW_SHA := \{\n([^}]+)\}', source)
-                    if match is None or '"/art/matthias/crouch-walk-v6/%s/%s.png"' not in source:
+                    if match is None or '"/art/matthias/crouch-walk-v6/%s.png"' not in source:
                         raise ValueError("Unreviewed protected preview route")
                     entries = [re.fullmatch(r'\s*"([a-z]+)": "([a-f0-9]{64})",\s*', row)
                                for row in match[1].splitlines()]
@@ -45,7 +45,7 @@ def inventory(root: Path) -> dict:
                     if len(entries) != 4 or set(pins) != PREVIEW_WEAPONS:
                         raise ValueError("Unexpected protected preview bank")
                     protected_preview = [
-                        {"url": f"{PREVIEW_ORIGIN}/art/matthias/crouch-walk-v6/{weapon}/{sha}.png",
+                        {"url": f"{PREVIEW_ORIGIN}/art/matthias/crouch-walk-v6/{weapon}.png",
                          "sha256": sha, "availability": "not_checked", "access": "authenticated-staging-only"}
                         for weapon, sha in sorted(pins.items())
                     ]

@@ -502,7 +502,7 @@ func _admit_v6_bank(image: Image, bytes: PackedByteArray, weapon_id: String) -> 
 func _crouch_preview_url(weapon_id: String, origin: String) -> String:
     if origin != CROUCH_PREVIEW_ORIGIN or not CROUCH_PREVIEW_SHA.has(weapon_id):
         return ""
-    return CROUCH_PREVIEW_ORIGIN + "/art/matthias/crouch-walk-v6/%s/%s.png" % [weapon_id, CROUCH_PREVIEW_SHA[weapon_id]]
+    return CROUCH_PREVIEW_ORIGIN + "/art/matthias/crouch-walk-v6/%s.png" % weapon_id
 
 func _ensure_crouch_preview(weapon_id: String) -> void:
     if not OS.has_feature("web") or not _v6_sha_by_weapon.has(weapon_id):
