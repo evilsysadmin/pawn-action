@@ -116,6 +116,7 @@ jobs:
             PAWN_SLUG_STAGE="$stage" PAWN_ACTION_DEFEAT_FIXTURE="$RUNNER_TEMP/pawn-action-defeat.fixture" bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/mission_snapshot_smoke.gd
           done
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_atlas_recovery_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_crouch_native_review.gd -- --self-test
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_initial_v4_atlas_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_feedback_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_ambient_smoke.gd
