@@ -43,3 +43,9 @@ original PNGs verified against the existing gate hashes, four lossless
 Use the crop as the visual source and the original atlas for the gate.
 No runtime asset, public URL or R2 object is modified. Do not commit the
 artifact or substitute a resized review montage for original bytes.
+
+For initial PR bootstrap or explicit authoring recovery, branches starting
+with `art/strict-v6-reference-` also export the kit early in the established
+Godot CI job. The gate is PR-only; no download or artifact upload occurs on
+normal main pushes. The separate manual workflow remains the lightweight
+entry point once registered on main.
