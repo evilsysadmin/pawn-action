@@ -66,11 +66,14 @@ await page.addInitScript(() => {
   window.__pawnSlugGroundContactReport = null;
   const jumpProbe = params.get('jumpProbe') === '1';
   const pickupProbe = params.get('pickupProbe') === 'machinegun';
+  const motionProbe = params.get('motionProbe') === '1';
   // The authored MG pickup in industrial_front_v1 is at x=1240; both repos
   // spawn 70px beforehand. Godot still owns actual pickup, weapon and firing.
-  window.__pawnSlugVisualProbeX = pickupProbe ? 1170 : jumpProbe ? 110 :
+  window.__pawnSlugVisualProbeX = pickupProbe ? 1170 : (jumpProbe || motionProbe) ? 110 :
     params.get('visualProbe') === '1' ? traversalProbes[stage] ?? null : null;
-  window.__pawnSlugVisualProbeCalmRadius = pickupProbe ? 1000 : jumpProbe ? 950 : null;
+  // Separate non-combat sprite review from the unmodified encounter overview.
+  // Existing local capture bridge only; normal runtime and staging are unchanged.
+  window.__pawnSlugVisualProbeCalmRadius = pickupProbe ? 1000 : motionProbe ? 1800 : jumpProbe ? 950 : null;
   window.__pawnSlugVisualProbeWeapon = params.get('weaponProbe') || '';
   window.addEventListener('message', (event) => {
     const data = event.data;
@@ -82,7 +85,7 @@ await page.addInitScript(() => {
   });
 });
 
-function urlForStage(stageId, { visualProbe = false, weaponProbe = '', jumpProbe = false, pickupProbe = false, groundContactProbe = false } = {}) {
+function urlForStage(stageId, { visualProbe = false, weaponProbe = '', jumpProbe = false, pickupProbe = false, groundContactProbe = false, motionProbe = false } = {}) {
   const url = new URL(indexUrl);
   url.searchParams.set('stage', stageId);
   if (visualProbe) url.searchParams.set('visualProbe', '1');
@@ -93,6 +96,8 @@ function urlForStage(stageId, { visualProbe = false, weaponProbe = '', jumpProbe
   else url.searchParams.delete('jumpProbe');
   if (pickupProbe) url.searchParams.set('pickupProbe', 'machinegun');
   else url.searchParams.delete('pickupProbe');
+  if (motionProbe) url.searchParams.set('motionProbe', '1');
+  else url.searchParams.delete('motionProbe');
   if (groundContactProbe) url.searchParams.set('groundContactProbe', '1');
   else url.searchParams.delete('groundContactProbe');
   return url.toString();
@@ -140,9 +145,16 @@ async function loadStage(stageId, options = {}) {
 
 const stageOverviews = [];
 const captures = [];
+async function assertMotionAlive(label) {
+  const events = await page.evaluate(() => new URLSearchParams(location.search).get('motionProbe') === '1'
+    ? window.__pawnSlugCaptureEvents.filter(type => ['player-respawn', 'gameover', 'mission-defeat-ready'].includes(type))
+    : []);
+  if (events.length) throw new Error('Invalid motion evidence (life lost): ' + label + ' ' + JSON.stringify(events));
+}
 async function capture(label) {
   const path = `${outputDir}/${label}.png`;
   await page.screenshot({ path, fullPage: false });
+  await assertMotionAlive(label);
   captures.push({ label, path, kind: 'overview' });
 }
 
@@ -157,6 +169,7 @@ async function captureDetailedCloseup(label, canvas, { followPlayer = false } = 
     height: Math.min(canvas.height * 0.58, 420),
   };
   await page.screenshot({ path, clip });
+  await assertMotionAlive(label + '-closeup');
   captures.push({ label: `${label}-closeup`, path, kind: 'player-closeup' });
 }
 
@@ -195,24 +208,30 @@ await captureDetailedCloseup('00-idle', detailed.canvas);
 // Exercise the actual Godot runtime, not only the packed sheet. The short burst
 // samples almost every 16 fps run frame and makes blank/sunk/jumping frames or
 // silhouette flicker obvious in the uploaded PR artifact.
-await detailed.canvasLocator.click({ position: { x: detailed.canvas.width / 2, y: detailed.canvas.height / 2 } });
+const pistolMotion = await loadStage(detailedStage, { motionProbe: true });
+await pistolMotion.canvasLocator.click({ position: { x: pistolMotion.canvas.width / 2, y: pistolMotion.canvas.height / 2 } });
 await page.keyboard.down('ArrowRight');
 await page.waitForTimeout(320);
 for (let frame = 0; frame < 12; frame += 1) {
   const label = `10-run-${String(frame).padStart(2, '0')}`;
   await capture(label);
-  if ([0, 3, 7, 11].includes(frame)) await captureDetailedCloseup(label, detailed.canvas);
+  if ([0, 3, 7, 11].includes(frame)) await captureDetailedCloseup(label, pistolMotion.canvas, { followPlayer: true });
   await page.waitForTimeout(50);
 }
 
-// Fire while still moving so pistol-vs-SMG silhouette mistakes, bad muzzle
-// alignment, or one-shot animation pops are visible frame-by-frame.
+// Restart the bounded motion lane before run+fire. On slow screenshot
+// transport, continuous movement across both sequences can reach the pit.
+await page.keyboard.up('ArrowRight');
+const pistolFireMotion = await loadStage(detailedStage, { motionProbe: true });
+await pistolFireMotion.canvasLocator.click({ position: { x: pistolFireMotion.canvas.width / 2, y: pistolFireMotion.canvas.height / 2 } });
+await page.keyboard.down('ArrowRight');
+await page.waitForTimeout(160);
 const pistolShotsBefore = await page.evaluate(() => window.__pawnSlugCaptureEvents.filter((type) => type === 'player-fired').length);
 await page.keyboard.down('z');
 for (let frame = 0; frame < 12; frame += 1) {
   const label = `20-run-fire-${String(frame).padStart(2, '0')}`;
   await capture(label);
-  if ([0, 3, 7, 11].includes(frame)) await captureDetailedCloseup(label, detailed.canvas);
+  if ([0, 3, 7, 11].includes(frame)) await captureDetailedCloseup(label, pistolFireMotion.canvas, { followPlayer: true });
   await page.waitForTimeout(55);
 }
 await page.keyboard.up('z');
@@ -231,7 +250,7 @@ await page.waitForTimeout(160);
 for (let frame = 0; frame < 4; frame += 1) {
   const label = `40-crouch-${String(frame).padStart(2, '0')}`;
   await capture(label);
-  if ([0, 2, 3].includes(frame)) await captureDetailedCloseup(label, detailed.canvas);
+  if ([0, 2, 3].includes(frame)) await captureDetailedCloseup(label, pistolFireMotion.canvas, { followPlayer: true });
   await page.waitForTimeout(90);
 }
 await page.keyboard.up('ArrowDown');
@@ -239,7 +258,7 @@ await page.keyboard.up('ArrowDown');
 // Dedicated SMG render/switch proof. The local PR capture uses a JS-only
 // visual probe rather than depending on combat traversal. Staging E2E remains
 // responsible for proving the real pickup path and weapon-pickup event.
-const smgStage = await loadStage(detailedStage, { weaponProbe: 'machinegun' });
+const smgStage = await loadStage(detailedStage, { weaponProbe: 'machinegun', motionProbe: true });
 const smgProbeSelected = await page.evaluate(() => (
   Array.isArray(window.__pawnSlugCaptureEvents)
   && window.__pawnSlugCaptureEvents.includes('weapon-changed')
@@ -258,16 +277,24 @@ await page.keyboard.down('ArrowRight');
 for (let frame = 0; frame < 13; frame += 1) {
   const label = `52-smg-run-${String(frame).padStart(2, '0')}`;
   await capture(label);
-  if ([0, 4, 8, 12].includes(frame)) await captureDetailedCloseup(label, smgStage.canvas);
+  if ([0, 4, 8, 12].includes(frame)) await captureDetailedCloseup(label, smgStage.canvas, { followPlayer: true });
   await page.waitForTimeout(48);
 }
 
+await page.keyboard.up('ArrowRight');
+const smgFireMotion = await loadStage(detailedStage, { weaponProbe: 'machinegun', motionProbe: true });
+if (!(await page.evaluate(() => window.__pawnSlugCaptureEvents.includes('weapon-changed')))) {
+  throw new Error('SMG fire motion probe did not equip machinegun');
+}
+await smgFireMotion.canvasLocator.click({ position: { x: smgFireMotion.canvas.width / 2, y: smgFireMotion.canvas.height / 2 } });
+await page.keyboard.down('ArrowRight');
+await page.waitForTimeout(160);
 const smgShotsBefore = await page.evaluate(() => window.__pawnSlugCaptureEvents.filter((type) => type === 'player-fired').length);
 await page.keyboard.down('z');
 for (let frame = 0; frame < 13; frame += 1) {
   const label = `53-smg-run-fire-${String(frame).padStart(2, '0')}`;
   await capture(label);
-  if ([0, 4, 8, 12].includes(frame)) await captureDetailedCloseup(label, smgStage.canvas);
+  if ([0, 4, 8, 12].includes(frame)) await captureDetailedCloseup(label, smgFireMotion.canvas, { followPlayer: true });
   await page.waitForTimeout(55);
 }
 await page.keyboard.up('z');
@@ -278,7 +305,7 @@ if (smgShotsAfter <= smgShotsBefore) {
 await page.keyboard.up('ArrowRight');
 await page.waitForTimeout(120);
 await capture('54-smg-idle');
-await captureDetailedCloseup('54-smg-idle', smgStage.canvas);
+await captureDetailedCloseup('54-smg-idle', smgFireMotion.canvas, { followPlayer: true });
 
 // Cross-repository matched SMG frame: repeat the exact normal pickup path
 // used by the legacy Chess Studio capture, not a pre-equipped gun at level start.

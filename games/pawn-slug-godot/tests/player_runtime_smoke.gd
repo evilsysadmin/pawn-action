@@ -1033,6 +1033,12 @@ func _run() -> void:
     rank_probe["spawn_x"] = 4600.0
     var elite_route: Dictionary = enemy_probe._enemy_route_ladder_toward(rank_probe, 456.0)
     _expect(float(elite_route.get("x", -1.0)) == 500.0, "elite selects useful exit toward last-known target")
+    # Even an elite cannot rank a ladder which makes no vertical progress.
+    enemy_probe._stage_manifest["ladders"] = [
+        {"x": 500.0, "top_y": 300.0, "bottom_y": 610.0, "w": 30.0, "exit_dir": 1.0},
+    ]
+    _expect(enemy_probe._enemy_route_ladder_toward(rank_probe, 520.0).is_empty(),
+        "rank cannot bypass the net vertical progress gate")
     enemy_probe._stage_manifest["ladders"] = original_ladders
 
     var route_ladder := enemy_probe._enemy_route_ladder_toward(ladder_enemy, 456.0)
