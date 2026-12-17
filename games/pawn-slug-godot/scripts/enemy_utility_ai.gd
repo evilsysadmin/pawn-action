@@ -93,7 +93,8 @@ static func score_intents(context: Dictionary) -> Dictionary:
         scores[INTENT_SHOOT] = -1000.0
         if role == "support":
             scores[INTENT_HOLD] = maxf(float(scores[INTENT_HOLD]), 56.0)
-        elif distance > retreat_threshold + float(context.get("comfort_margin", 24.0)):
+        # Do not select movement the executor would immediately reject.
+        elif distance > maxf(standoff, retreat_threshold + float(context.get("comfort_margin", 24.0))):
             scores[INTENT_ADVANCE] = maxf(float(scores[INTENT_ADVANCE]), 58.0)
         else:
             scores[INTENT_HOLD] = maxf(float(scores[INTENT_HOLD]), 44.0)

@@ -5,6 +5,7 @@ extends SceneTree
 # Do not replace geometry with a flat floor or animation with a fake adapter.
 const MainRuntime := preload("res://scripts/main.gd")
 const EnemyVisual := preload("res://scripts/enemy_visual.gd")
+const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
 const DT := 1.0 / 60.0
 const TICKS := 720
 const EPSILON := 0.01
@@ -25,6 +26,7 @@ func _expect(condition: bool, message: String) -> void:
 
 func _run() -> void:
     seed(12345)
+    _pressure_intent_regression()
     # Ground positions before and after the opening safety boundary, plus
     # actual authored ledges. Each case starts from the original roster.
     for target_foot in [
@@ -36,6 +38,22 @@ func _run() -> void:
         _trace_case(target_foot)
     print("ENEMY_INDUSTRIAL_TRACE_DONE cases=12 ticks_per_case=%d failures=%d" % [TICKS, failures])
     quit(0 if failures == 0 else 1)
+
+func _pressure_intent_regression() -> void:
+    var context := {
+        "target_known": true, "visible": true, "distance": 220.0,
+        "standoff": 260.0, "role": "assaulter", "enemy_type": "scout",
+        "pressure_slot_available": false,
+    }
+    _expect(EnemyUtilityAI.choose_intent(context) == EnemyUtilityAI.INTENT_HOLD,
+        "saturated pressure inside standoff must hold, not request impossible advance")
+    context["distance"] = 310.0
+    _expect(EnemyUtilityAI.choose_intent(context) == EnemyUtilityAI.INTENT_ADVANCE,
+        "saturated pressure outside standoff still permits useful advance")
+    context["distance"] = 220.0
+    context["pressure_slot_available"] = true
+    _expect(EnemyUtilityAI.choose_intent(context) == EnemyUtilityAI.INTENT_SHOOT,
+        "opening pressure slot restores shooting at valid range")
 
 func _trace_case(target_foot: Vector2) -> void:
     var runtime = MainRuntime.new()
