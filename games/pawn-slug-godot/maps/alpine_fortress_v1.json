@@ -23,7 +23,8 @@
       "w": 170,
       "h": 24,
       "kind": "low_ledge",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     },
     {
       "x": 500,
@@ -44,7 +45,8 @@
       "w": 150,
       "h": 24,
       "kind": "ledge",
-      "material": "metal"
+      "material": "metal",
+      "one_way": true
     },
     {
       "x": 830,
@@ -55,7 +57,8 @@
       "material": "stone",
       "visual": {
         "rail": true
-      }
+      },
+      "one_way": true
     },
     {
       "x": 1060,
@@ -63,7 +66,8 @@
       "w": 150,
       "h": 24,
       "kind": "ledge",
-      "material": "metal"
+      "material": "metal",
+      "one_way": true
     },
     {
       "x": 1160,
@@ -83,7 +87,8 @@
       "w": 190,
       "h": 24,
       "kind": "low_ledge",
-      "material": "stone"
+      "material": "stone",
+      "one_way": true
     },
     {
       "x": 1530,
@@ -92,7 +97,8 @@
       "h": 24,
       "kind": "ledge",
       "material": "stone",
-      "route": "climb"
+      "route": "climb",
+      "one_way": true
     },
     {
       "x": 1610,
@@ -101,7 +107,8 @@
       "h": 24,
       "kind": "climb_ledge",
       "material": "stone",
-      "route": "climb"
+      "route": "climb",
+      "one_way": true
     },
     {
       "x": 1710,
@@ -110,7 +117,8 @@
       "h": 24,
       "kind": "climb_ledge",
       "material": "stone",
-      "route": "climb"
+      "route": "climb",
+      "one_way": true
     },
     {
       "x": 1760,
@@ -122,7 +130,8 @@
       "visual": {
         "rail": true,
         "lamp": true
-      }
+      },
+      "one_way": true
     },
     {
       "x": 1840,
@@ -131,7 +140,8 @@
       "h": 24,
       "kind": "climb_ledge",
       "material": "concrete",
-      "route": "climb"
+      "route": "climb",
+      "one_way": true
     },
     {
       "x": 2040,
@@ -168,7 +178,8 @@
       "w": 210,
       "h": 24,
       "kind": "low_ledge",
-      "material": "stone"
+      "material": "stone",
+      "one_way": true
     },
     {
       "x": 2540,
@@ -176,7 +187,8 @@
       "w": 150,
       "h": 24,
       "kind": "ledge",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     },
     {
       "x": 2750,
@@ -187,7 +199,8 @@
       "material": "stone",
       "visual": {
         "rail": true
-      }
+      },
+      "one_way": true
     },
     {
       "x": 3010,
@@ -195,7 +208,8 @@
       "w": 180,
       "h": 24,
       "kind": "ledge",
-      "material": "metal"
+      "material": "metal",
+      "one_way": true
     },
     {
       "x": 3260,
@@ -203,7 +217,8 @@
       "w": 220,
       "h": 24,
       "kind": "low_ledge",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     },
     {
       "x": 3380,
@@ -228,7 +243,8 @@
       "visual": {
         "rail": true,
         "lamp": true
-      }
+      },
+      "one_way": true
     },
     {
       "x": 3830,
@@ -249,7 +265,8 @@
       "w": 190,
       "h": 24,
       "kind": "low_ledge",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     },
     {
       "x": 4100,
@@ -280,7 +297,8 @@
       "w": 170,
       "h": 24,
       "kind": "ledge",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     },
     {
       "x": 4860,
@@ -288,7 +306,8 @@
       "w": 190,
       "h": 24,
       "kind": "low_ledge",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     },
     {
       "x": 4970,
@@ -323,7 +342,8 @@
         "rail": true,
         "lamp": true,
         "sandbags": 5
-      }
+      },
+      "one_way": true
     },
     {
       "x": 5450,
@@ -331,7 +351,8 @@
       "w": 200,
       "h": 24,
       "kind": "ledge",
-      "material": "stone"
+      "material": "stone",
+      "one_way": true
     }
   ],
   "obstacles": [
