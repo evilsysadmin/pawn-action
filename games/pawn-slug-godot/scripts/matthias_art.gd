@@ -688,11 +688,22 @@ func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, 
         and not crouching
         and horizontal_speed_ratio > 0.08
     )
+    var crouch_locomoting := (
+        on_floor and crouching and horizontal_speed_ratio > 0.08
+        and _animation_available("crouch_walk")
+    )
+    if crouch_locomoting and _one_shot_action == "shoot_crouch":
+        _one_shot_action = ""
+        _hold_one_shot = false
+        _action = ""
     if on_floor and crouching and _one_shot_action in ["shoot", "shoot_up", "shoot_down", "shoot_diag_up", "shoot_diag_down", "move_fire"]:
         _one_shot_action = ""
         _hold_one_shot = false
         _action = ""
-    var authored_shoot_action := _shoot_action_for_state(on_floor, crouching, locomoting_now)
+    # No authored moving crouch-fire row: preserve the actual stride and use
+    # the existing procedural recoil/muzzle path instead of restarting a
+    # stationary firing pose on every shot.
+    var authored_shoot_action := "" if crouch_locomoting else _shoot_action_for_state(on_floor, crouching, locomoting_now)
     if locomoting_now and _one_shot_action == "shoot":
         _one_shot_action = ""
         _hold_one_shot = false
