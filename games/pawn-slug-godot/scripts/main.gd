@@ -2,6 +2,7 @@ extends Node2D
 
 const EnemyVisual := preload("res://scripts/enemy_visual.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
+const EnemySkill := preload("res://scripts/enemy_skill.gd")
 const BossVisual := preload("res://scripts/boss_visual.gd")
 const ExplosionVisual := preload("res://scripts/explosion_visual.gd")
 const PickupVisual := preload("res://scripts/pickup_visual.gd")
@@ -1719,6 +1720,9 @@ func _enemy_remember_player(enemy: Dictionary, memory_seconds: float) -> void:
         memory_seconds,
     )
 
+func _enemy_skill_rank(enemy: Dictionary) -> int:
+    return EnemySkill.rank_index(enemy, _stage_start_x, _extraction_x)
+
 func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float, delta: float) -> void:
     var visible := _enemy_has_line_of_sight(enemy, stats)
     var memory_remaining := maxf(0.0, float(enemy.get("ai_memory_remaining", 0.0)) - delta)
@@ -1726,7 +1730,7 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
     enemy["ai_visible"] = visible
 
     if visible:
-        _enemy_remember_player(enemy, EnemyUtilityAI.MEMORY_SECONDS)
+        _enemy_remember_player(enemy, EnemySkill.memory_seconds(_enemy_skill_rank(enemy), EnemyUtilityAI.MEMORY_SECONDS))
         memory_remaining = float(enemy["ai_memory_remaining"])
 
     var target_known := visible or memory_remaining > 0.0
@@ -2209,7 +2213,14 @@ func _enemy_route_ladder_toward(enemy: Dictionary, target_foot_y: float) -> Dict
             if bottom_y <= current_y + ENEMY_TRAVERSAL_LADDER_THRESHOLD:
                 continue
 
-        var score := x_distance + absf(target_y - target_foot_y) * 0.35
+        # More experienced units compare the exit with last-known target X.
+        # Never consult hidden live player position from the route selector.
+        var target_x := float(enemy.get("ai_target_x", current_x))
+        var exit_x := ladder_x
+        if going_up:
+            exit_x += signf(float(ladder.get("exit_dir", 1.0))) * ENEMY_TRAVERSAL_LADDER_EXIT_NUDGE
+        var score := EnemySkill.ladder_cost(_enemy_skill_rank(enemy), x_distance,
+            absf(target_y - target_foot_y), absf(exit_x - target_x))
         if score >= best_score:
             continue
         best_score = score
