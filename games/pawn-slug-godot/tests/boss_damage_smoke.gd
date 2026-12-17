@@ -19,6 +19,12 @@ class HudPlayer extends CharacterBody2D:
         ammo = amount
         weapon_changed.emit(id, amount)
 
+# Only the art port is stubbed; weapon selection, cadence, ammo and signals
+# below are the real Player implementation.
+class HudWeaponArt extends Node2D:
+    func set_weapon(_id: String) -> void:
+        pass
+
 class HudStage extends Node2D:
     var _stage_start_x := 0.0
     var _extraction_x := 2000.0
@@ -201,7 +207,47 @@ func _hud_ammo_feedback(capture_dir: String) -> void:
     _expect(hud._pickup_label.text == "+1 SALUD", "Real pickups retain existing notice")
     stage.free()
 
+func _hud_real_last_round() -> void:
+    var stage := HudStage.new()
+    root.add_child(stage)
+    var player = preload("res://tests/player_probe.gd").new()
+    player.name = "Player"
+    stage.add_child(player)
+    var art := HudWeaponArt.new()
+    player.add_child(art)
+    player._art = art
+    var touch = preload("res://scripts/touch_controls.gd").new()
+    touch._touch_enabled = true
+    player._touch_controls = touch
+    var hud = preload("res://scripts/hud_overlay.gd").new()
+    stage.add_child(hud)
+    hud.set_process(false)
+    var weapons := {
+        "machinegun": "AMETRALLADORA · AGOTADA",
+        "shotgun": "ESCOPETA · AGOTADA",
+        "panzerfaust": "PANZERFAUST · AGOTADO",
+    }
+    for id in weapons:
+        touch._fire = false
+        player.arsenal[id] = {"unlocked": true, "ammo": 1}
+        _expect(player.select_weapon(id), "Real player equips last round: " + id)
+        hud._refresh(true)
+        _expect(hud._ammo.text == "!  1" and not hud._pickup_panel.visible, "Equip is not a depletion event: " + id)
+        player.fire_cooldown = 0.0
+        touch._fire = true
+        _expect(player._update_fire_input(Vector2.RIGHT), "Real last shot fires: " + id)
+        hud._refresh(false)
+        _expect(player.weapon == "pistol" and player.arsenal[id]["ammo"] == 0, "Real fallback: " + id)
+        _expect(hud._ammo.text == "∞" and hud._weapon.text == "PISTOLA", "HUD reflects real fallback: " + id)
+        _expect(hud._pickup_panel.visible and hud._pickup_label.text == weapons[id], "Actual last-shot signal drives HUD notice: " + id)
+        _expect(is_equal_approx(player.fire_cooldown, float(player.WEAPONS[id]["cadence"])), "Fallback preserves shot recovery: " + id)
+        hud._advance_pickup_notice(hud.PICKUP_SECONDS)
+    player._touch_controls = null
+    touch.free()
+    stage.free()
+
 func _run() -> void:
+    _hud_real_last_round()
     var capture_dir := OS.get_environment("PAWN_ACTION_BOSS_CAPTURE_DIR")
     await _hud_ammo_feedback(capture_dir)
     var gallery := Node2D.new()
