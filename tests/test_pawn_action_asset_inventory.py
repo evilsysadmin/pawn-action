@@ -52,3 +52,23 @@ class AssetInventoryTest(unittest.TestCase):
         self.assertTrue({"pawn", "rook", "scout"}.issubset({
             row["logicalId"].split(".")[2] for row in result["localMigrationCandidates"]
         }))
+
+    def test_only_exact_origin_constant_and_pinned_protected_route_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fixture(root)
+            path = root / module.GAME / "scripts" / "matthias_art.gd"
+            entries = "\n".join(f'    "{w}": "' + "a" * 64 + '",' for w in sorted(module.PREVIEW_WEAPONS))
+            valid = (f'const CROUCH_PREVIEW_ORIGIN := "{module.PREVIEW_ORIGIN}"\n'
+                     + "const CROUCH_PREVIEW_SHA := {\n" + entries + "\n}\n"
+                     + 'var route = "/art/matthias/crouch-walk-v6/%s/%s.png"\n')
+            path.write_text(valid)
+            result = module.inventory(root)
+            self.assertEqual(len(result["protectedPreviewReferences"]), 4)
+            self.assertEqual(len(result["remoteReferences"]), 1)
+            for bad in (valid + f'\nconst BAD = "{module.PREVIEW_ORIGIN}/unreviewed.png"\n',
+                        valid.replace("/art/matthias/crouch-walk-v6/", "/art/arbitrary/"),
+                        valid.replace('"pistol":', '"other":')):
+                path.write_text(bad)
+                with self.assertRaises(ValueError):
+                    module.inventory(root)

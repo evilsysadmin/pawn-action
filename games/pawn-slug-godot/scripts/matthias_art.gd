@@ -17,6 +17,17 @@ const LEGACY_PISTOL_ATLAS_URL := "https://assets.chess-studio.shadowops.dpdns.or
 # cells. The weapon banks are pre-normalized to the pistol-family canonical body
 # scale; Godot consumes them directly with no runtime rescale or repack.
 const STRICT_RUNTIME_GENERATION := "strict-v6-polished"
+# Staging-only optional art; immutable hashes, never a first-frame dependency.
+const CROUCH_PREVIEW_ORIGIN := "https://staging.pawnaction.shadowops.dpdns.org"
+const CROUCH_PREVIEW_SHA := {
+    "pistol": "7c85504172956e1b6e5f4b1686c8b06f0acbdc089a0296166b2f121a3a9a2fcb",
+    "machinegun": "c719b2f8e179e80d2b527850e57d61ab086d7f7740787dd552cae23231ccfa9d",
+    "shotgun": "4363838bcca59b8c5a3ff7fd6019992be0847eaffb4051e3c6168829a9b9bed6",
+    "panzerfaust": "7932115d8420f2032a55559ce4996c472ed6e5d39101609a1bbb448da07da8c8",
+}
+const CROUCH_PREVIEW_META := "pawn_crouch_preview_v6"
+const CROUCH_PREVIEW_MAX_BYTES := 512 * 1024
+const CROUCH_PREVIEW_FPS := 24.0
 const HISTORICAL_V9_ATLAS_URLS := {
     "pistol": "https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/matthias/head-integrity-v1/pistol/full/matthias-pistol-head-integrity-v1-24872d1905a9e759.png",
     "machinegun": "https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/matthias/head-integrity-v1/machinegun/full/matthias-machinegun-head-integrity-v1-de925d7487334e37.png",
@@ -418,6 +429,7 @@ var _bootstrap_run_failures: Array[String] = []
 var _bootstrap_complete := false
 var _canonical_recovery_attempted: Dictionary = {}
 var _canonical_recovery_idle := 0.0
+var _crouch_preview_attempted: Dictionary = {}
 
 func _ready() -> void:
     _build_nodes()
@@ -485,6 +497,65 @@ func _admit_v6_bank(image: Image, bytes: PackedByteArray, weapon_id: String) -> 
     _directional_ready_by_weapon.erase(weapon_id)
     _directional_body_y_by_weapon.erase(weapon_id)
     _v6_sha_by_weapon[weapon_id] = actual
+    return true
+
+func _crouch_preview_url(weapon_id: String, origin: String) -> String:
+    if origin != CROUCH_PREVIEW_ORIGIN or not CROUCH_PREVIEW_SHA.has(weapon_id):
+        return ""
+    return CROUCH_PREVIEW_ORIGIN + "/art/matthias/crouch-walk-v6/%s/%s.png" % [weapon_id, CROUCH_PREVIEW_SHA[weapon_id]]
+
+func _ensure_crouch_preview(weapon_id: String) -> void:
+    if not OS.has_feature("web") or not _v6_sha_by_weapon.has(weapon_id):
+        return
+    var url := _crouch_preview_url(weapon_id, str(JavaScriptBridge.eval("window.location.origin")))
+    if url.is_empty():
+        return
+    var frames: SpriteFrames = _full_frames_by_weapon.get(weapon_id)
+    if frames == null or frames.has_animation("crouch_walk"):
+        return
+    var bank_id := frames.get_instance_id()
+    if _crouch_preview_attempted.get(weapon_id, 0) == bank_id:
+        return
+    _crouch_preview_attempted[weapon_id] = bank_id
+    var request := HTTPRequest.new()
+    request.timeout = 8.0
+    request.max_redirects = 0
+    request.body_size_limit = CROUCH_PREVIEW_MAX_BYTES
+    add_child(request)
+    request.request_completed.connect(_on_crouch_preview_loaded.bind(weapon_id, frames, request), CONNECT_ONE_SHOT)
+    if request.request(url) != OK:
+        request.queue_free()
+
+func _on_crouch_preview_loaded(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, weapon_id: String, frames: SpriteFrames, request: HTTPRequest) -> void:
+    request.queue_free()
+    if result == HTTPRequest.RESULT_SUCCESS and code == 200 and _admit_crouch_preview(weapon_id, frames, bytes):
+        print("Matthias staging crouch preview installed: " + weapon_id)
+
+func _admit_crouch_preview(weapon_id: String, frames: SpriteFrames, bytes: PackedByteArray) -> bool:
+    # Reject stale requests, fallback banks, duplicate overlays and all unpinned bytes.
+    if frames == null or not _v6_sha_by_weapon.has(weapon_id) or _full_frames_by_weapon.get(weapon_id) != frames:
+        return false
+    if frames.has_animation("crouch_walk") or not frames.has_animation("crouch") or frames.get_frame_count("crouch") != 1:
+        return false
+    var expected := String(CROUCH_PREVIEW_SHA.get(weapon_id, ""))
+    if bytes.is_empty() or bytes.size() > CROUCH_PREVIEW_MAX_BYTES or expected.is_empty():
+        return false
+    var context := HashingContext.new()
+    if context.start(HashingContext.HASH_SHA256) != OK or context.update(bytes) != OK or context.finish().hex_encode() != expected:
+        return false
+    var strip := Image.new()
+    if strip.load_png_from_buffer(bytes) != OK or strip.get_size() != Vector2i(2048, 256):
+        return false
+    var page := ImageTexture.create_from_image(strip)
+    frames.add_animation("crouch_walk")
+    frames.set_animation_loop("crouch_walk", true)
+    frames.set_animation_speed("crouch_walk", CROUCH_PREVIEW_FPS)
+    for i in range(8):
+        var texture := AtlasTexture.new()
+        texture.atlas = page
+        texture.region = Rect2(i * 256, 0, 256, 256)
+        frames.add_frame("crouch_walk", texture)
+    frames.set_meta(CROUCH_PREVIEW_META, true)
     return true
 
 func _install_canonical_if_selected(weapon_id: String) -> void:
@@ -2004,6 +2075,8 @@ func _install_frames(frames: SpriteFrames, authored_full: bool) -> void:
     _body.visible = true
     _sync_muzzle()
     queue_redraw()
+    if authored_full and _v6_sha_by_weapon.has(_rendered_weapon):
+        call_deferred("_ensure_crouch_preview", _rendered_weapon)
     if (
         authored_full
         and v9_ready
@@ -2078,6 +2151,9 @@ func _sync_locomotion_playback(horizontal_speed_ratio: float) -> void:
     # on common 120/144 Hz displays even while world movement was interpolated.
     var authored_fps := _body.sprite_frames.get_animation_speed(_action)
     var desired_fps := float(frame_count) * cycle_hz
+    if _action == "crouch_walk" and _body.sprite_frames.has_meta(CROUCH_PREVIEW_META):
+        # Experimental cadence only for the pinned overlay, not historical banks.
+        desired_fps = CROUCH_PREVIEW_FPS * clampf(ratio / 0.30, 0.0, 1.0)
     _body.speed_scale = desired_fps / maxf(0.001, authored_fps)
     if _body.animation != _action or not _body.is_playing():
         _body.play(_action)
@@ -2165,6 +2241,8 @@ func _sync_muzzle() -> void:
     var strict_poses: Dictionary = _full_muzzle_by_weapon.get(visual_weapon, {})
     if _using_full_atlas and not strict_poses.is_empty():
         var action_key := _action if strict_poses.has(_action) else "idle"
+        if _action == "crouch_walk" and not strict_poses.has(_action) and strict_poses.has("crouch"):
+            action_key = "crouch"
         var frame_positions: Array = strict_poses.get(action_key, [])
         if not frame_positions.is_empty():
             var frame_index := clampi(_body.frame, 0, frame_positions.size() - 1)
