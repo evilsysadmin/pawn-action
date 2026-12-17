@@ -139,6 +139,14 @@ func _trace_case(target_foot: Vector2) -> void:
     for id in trace:
         var state: Dictionary = trace[id]
         print("ENEMY_INDUSTRIAL_TRACE target=%s id=%s %s" % [target_foot, id, JSON.stringify(state)])
+        # A purposeful detour or exit nudge can reverse once; the reported
+        # repeated approach/retreat loop cannot. Gate the actual reproduced
+        # pawn/scout/grenadier cases, not the independent knight PR.
+        if (target_foot == Vector2(900, 610) and id == "base-scout-2") or (target_foot == Vector2(950, 400) and id in ["base-pawn-1", "base-scout-2"]) or (target_foot == Vector2(1450, 520) and id == "base-grenadier-4"):
+            _expect(int(state["reversals"]) <= 2,
+                "%s target=%s repeated traversal reversals: %d" % [id, target_foot, int(state["reversals"])])
+            _expect(int(state["mode_changes"]) <= 8,
+                "%s target=%s repeated traversal cycles: %d" % [id, target_foot, int(state["mode_changes"])])
     for visual in runtime.enemy_visuals.values():
         visual.free()
     runtime.enemy_visuals.clear()

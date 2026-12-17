@@ -57,7 +57,11 @@ static func score_intents(context: Dictionary) -> Dictionary:
     var enemy_type := String(context.get("enemy_type", "pawn"))
     var pressure_slot_available := bool(context.get("pressure_slot_available", true))
 
-    if vertical_gap > vertical_threshold or blocked or pit_ahead or ladder_route:
+    # Do not abandon a usable firing position merely because nearby terrain
+    # offers a jump or ladder. Geometry is a means to reach a target, not a goal.
+    var advance_margin := float(context.get("advance_margin", 80.0))
+    var needs_approach := not visible or distance > standoff + advance_margin
+    if needs_approach and (blocked or pit_ahead or (ladder_route and vertical_gap > vertical_threshold)):
         scores[INTENT_TRAVERSE] = 84.0
         if ladder_route and vertical_gap > vertical_threshold:
             scores[INTENT_TRAVERSE] += 8.0
