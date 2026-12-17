@@ -100,6 +100,26 @@ jobs:
           mv ".godot-ci/$GODOT_VERSION/Godot_v${GODOT_RELEASE}_linux.x86_64" ".godot-ci/$GODOT_VERSION/godot"
           chmod +x ".godot-ci/$GODOT_VERSION/godot"
           ".godot-ci/$GODOT_VERSION/godot" --version
+      # Temporary review-only handoff. This draft must never be merged.
+      - name: Prepare offline native review toolchain
+        if: github.event_name == 'pull_request' && github.head_ref == 'review/native-godot-transfer-once'
+        shell: bash
+        run: |
+          set -euo pipefail
+          review="$RUNNER_TEMP/native-review-handoff"
+          mkdir -p "$review"
+          cp "$RUNNER_TEMP/godot-downloads/godot-editor.zip" "$review/godot-editor.zip"
+          echo "$GODOT_EDITOR_SHA256  $review/godot-editor.zip" | sha256sum -c -
+          git archive --format=tar.gz --output="$review/project.tar.gz" "$GITHUB_SHA" games/pawn-slug-godot scripts
+          git rev-parse HEAD > "$review/source-sha.txt"
+          (cd "$review" && sha256sum godot-editor.zip project.tar.gz source-sha.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request' && github.head_ref == 'review/native-godot-transfer-once'
+        with:
+          name: native-review-handoff
+          path: ${{ runner.temp }}/native-review-handoff/
+          retention-days: 1
+          if-no-files-found: error
       - name: Parse the real Godot project
         shell: bash
         run: |
