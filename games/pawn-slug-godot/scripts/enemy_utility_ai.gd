@@ -8,6 +8,7 @@ const MIN_DECISION_INTERVAL := 0.16
 const MAX_DECISION_INTERVAL := 0.38
 const MIN_COMMIT_SECONDS := 0.28
 const MAX_COMMIT_SECONDS := 0.66
+const TARGET_DEADBAND := 14.0
 
 const INTENT_HOLD := "hold"
 const INTENT_SHOOT := "shoot"
@@ -15,6 +16,16 @@ const INTENT_ADVANCE := "advance"
 const INTENT_TRAVERSE := "traverse"
 const INTENT_RETREAT := "retreat"
 const INTENT_EVADE := "evade"
+
+# A decision tick is not permission to abort a committed action.
+# Urgent hazards and expired target memory may interrupt immediately.
+static func should_replan(decision_timer: float, commit_remaining: float, target_known: bool, urgent_evade: bool) -> bool:
+    if urgent_evade or not target_known:
+        return true
+    return decision_timer <= 0.0 and commit_remaining <= 0.0
+
+static func direction_to_target(distance_x: float) -> float:
+    return 0.0 if absf(distance_x) <= TARGET_DEADBAND else signf(distance_x)
 
 static func score_intents(context: Dictionary) -> Dictionary:
     var scores := {
