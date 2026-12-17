@@ -34,18 +34,64 @@ collision, speed, stationary crouch or identity. Preserve rollback.
 
 ## Exact authoring reference kit
 
-Use the read-only **Pawn Action · Strict v6 authoring references** workflow
-when a local authoring environment cannot retrieve the original CDN bytes.
-It runs only for changes to its own workflow/exporter or manual requests,
-not on ordinary main pushes. The small review artifact contains the four
+Use the existing **Pawn Action · Godot / Web CI** workflow with the manual
+`strict_v6_authoring_reference` option, or an authoring PR branch beginning
+with `art/strict-v6-reference-`, when the local environment cannot recover
+the exact original CDN bytes. The kit is exported early in that CI job.
+Normal pushes and ordinary PRs do not download or upload these references.
+The usual game CI remains unchanged, including on manual runs.
+
+The small review artifact `strict-v6-authoring-reference` contains four
 original PNGs verified against the existing gate hashes, four lossless
 256px transparent stationary crouch crops and a provenance manifest.
 Use the crop as the visual source and the original atlas for the gate.
 No runtime asset, public URL or R2 object is modified. Do not commit the
 artifact or substitute a resized review montage for original bytes.
 
-For initial PR bootstrap or explicit authoring recovery, branches starting
-with `art/strict-v6-reference-` also export the kit early in the established
-Godot CI job. The gate is PR-only; no download or artifact upload occurs on
-normal main pushes. The separate manual workflow remains the lightweight
-entry point once registered on main.
+## Native review (v6 candidate, not promotion)
+
+Use the original reference kit and the external four review-only v6 strips
+with the exact hashes pinned in `tests/matthias_crouch_native_review.gd`.
+Do not commit the PNG files. With the project's pinned Godot editor:
+
+```sh
+godot --path games/pawn-slug-godot \
+  --script res://tests/matthias_crouch_native_review.gd -- \
+  /absolute/path/strict-v6-reference /absolute/path/crouch-v6-review
+```
+
+This separate SceneTree compares the current static crouch with candidate
+eight-frame movement at the actual player crouch speed. It uses the real
+Matthias selector, full-frame builder, original bank anchor and render
+cadence, with a test-only appended animation. It does not initialize gameplay,
+request remote assets, change production animation tables or verify combat,
+collision or Web delivery. Inspect both tracks for planted foot timing,
+waist/boot continuity and cadence. Track wrap is preview positioning, not
+an in-game movement mechanic. The CI self-test uses only synthetic pixels
+to validate selector, stationary fallback, equal body anchor and eight
+render frames; it is not acceptance of the external artwork.
+
+## Reversible staging preview (candidate v6)
+
+The optional Web preview requests only the exact pinned PNGs on
+`https://staging.pawnaction.shadowops.dpdns.org/art/matthias/crouch-walk-v6/<weapon>/<sha256>.png`.
+The corresponding private bucket `pawn-action` object keys omit the
+`/art/` route prefix. Requires an authenticated same-origin delivery
+route and a separately reviewed infrastructure binding. No credentials in
+Godot. Do not expose the bucket publicly or use it as an executable bucket.
+
+Only already admitted Strict v6 banks are eligible. Requests are bounded,
+asynchronous, non-blocking and attempted once per bank per actor. Missing,
+invalid, redirected or stale responses leave the base bank intact. The
+pinned overlay is appended to the existing SpriteFrames; the stationary
+crouch and all other original actions remain unchanged. Candidate cadence
+is proportional to movement speed, up to 24 fps at the 0.30 crouch ratio.
+Historical banks and other origins are untouched. This is a staging-only
+experiment, not final visual approval or production promotion.
+
+Local Godot 4.7.2 real Player smoke using the four original PNGs and four
+candidate PNGs verified actual admission, rejection of bad bytes and
+duplicates, eight phases, 24 fps, 99 px/s, successful fire, zero muzzle
+delta and stationary/standing recovery. CI includes synthetic route,
+bad-byte and cadence tests. Real authenticated Web delivery and full
+staging visual acceptance are still required.
