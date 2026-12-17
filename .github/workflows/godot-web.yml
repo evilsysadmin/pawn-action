@@ -51,6 +51,7 @@ jobs:
           python3 -S scripts/pawn_slug_godot_bundle.py self-test
           python3 -m pip install --disable-pip-version-check --no-deps --only-binary=:all: 'Pillow==13.0.0'
           python3 scripts/art/test_sprite_forge.py
+          python3 -m unittest discover -s tests -p 'test_pawn_action_crouch_walk_gate.py' -v
           python3 -m unittest discover -s tests -p 'test_pawn_action_asset_inventory.py' -v
           python3 scripts/art/pawn_action_asset_inventory.py
           python3 scripts/art/generate_industrial_materials.py
