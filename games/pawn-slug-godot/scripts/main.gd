@@ -1804,11 +1804,15 @@ func _enemy_weapon_standoff(enemy: Dictionary, stats: Dictionary) -> float:
             standoff = 330.0
         "panzerfaust":
             standoff = 590.0
+    # Temporary squad pressure and LOS must not push an attacker inside
+    # the retreat threshold of its normal weapon range. Otherwise every
+    # support burst alternates advance/retreat against a stationary target.
+    var safe_approach_floor := standoff * SOLDIER_RETREAT_RATIO + SOLDIER_COMFORT_MARGIN
     if _enemy_under_local_suppression(enemy):
         standoff = maxf(145.0, standoff - SUPPRESSION_ASSAULT_STANDOFF_BONUS)
     if not _enemy_has_line_of_sight(enemy, stats):
         standoff = maxf(140.0, standoff - BLOCKED_LOS_PUSH_BONUS)
-    return standoff
+    return maxf(standoff, safe_approach_floor)
 
 func _enemy_has_line_of_sight(enemy: Dictionary, stats: Dictionary) -> bool:
     var origin := Vector2(

@@ -142,7 +142,7 @@ func _trace_case(target_foot: Vector2) -> void:
         # A purposeful detour or exit nudge can reverse once; the reported
         # repeated approach/retreat loop cannot. Gate the actual reproduced
         # pawn/scout/grenadier cases, not the independent knight PR.
-        if (target_foot == Vector2(900, 610) and id == "base-scout-2") or (target_foot == Vector2(950, 400) and id in ["base-pawn-1", "base-scout-2"]) or (target_foot == Vector2(1450, 520) and id == "base-grenadier-4"):
+        if (target_foot == Vector2(900, 610) and id == "base-scout-2") or (target_foot == Vector2(950, 400) and id in ["base-pawn-1", "base-scout-2"]) or (target_foot == Vector2(1450, 520) and id in ["base-grenadier-4", "base-scout-2"]):
             _expect(int(state["reversals"]) <= 2,
                 "%s target=%s repeated traversal reversals: %d" % [id, target_foot, int(state["reversals"])])
             _expect(int(state["mode_changes"]) <= 8,
