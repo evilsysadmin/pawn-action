@@ -1318,7 +1318,12 @@ func _sync_enemy_visual(enemy: Dictionary, move_speed_scale: float) -> void:
         return
     # Enemies keep their torso/weapon facing Matthias even while retreating,
     # which reads as deliberate backpedalling instead of blind wandering.
-    var direction := -1.0 if player.global_position.x < float(enemy["x"]) else 1.0
+    # Facing hysteresis is presentation-only; never mutate the saved roster
+    # when rebuilding an enemy visual during mission restoration.
+    var direction := float(visual._facing_sign)
+    var target_direction := EnemyUtilityAI.direction_to_target(player.global_position.x - float(enemy["x"]))
+    if not is_zero_approx(target_direction):
+        direction = target_direction
     visual.sync_state(
         float(enemy["x"]),
         float(enemy.get("y", _floor_y)),
@@ -1739,10 +1744,8 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
     var urgent_evade := not is_zero_approx(grenade_evade)
 
     if (
-        not urgent_evade
-        and decision_timer > 0.0
-        and commit_remaining > 0.0
-        and String(enemy.get("ai_intent", "")) != ""
+        String(enemy.get("ai_intent", "")) != ""
+        and not EnemyUtilityAI.should_replan(decision_timer, commit_remaining, target_known, urgent_evade)
     ):
         return
 
@@ -1898,8 +1901,10 @@ func _update_enemies(delta: float) -> void:
                     var target_x := float(enemy.get("ai_target_x", float(player.global_position.x)))
                     var target_distance_x := target_x - float(enemy["x"])
                     var target_abs_distance := absf(target_distance_x)
-                    var move_direction := 1.0 if target_distance_x > 0.0 else -1.0
+                    var move_direction := EnemyUtilityAI.direction_to_target(target_distance_x)
                     var knight_speed_scale := KNIGHT_NEAR_SPEED_SCALE
+                    if is_zero_approx(move_direction):
+                        knight_speed_scale = 0.0
                     if target_abs_distance > standoff + SOLDIER_SPRINT_MARGIN:
                         knight_speed_scale = KNIGHT_SPRINT_MULTIPLIER
                     elif target_abs_distance > standoff:
@@ -1928,6 +1933,7 @@ func _update_enemies(delta: float) -> void:
                     if (
                         float(enemy["leap_cooldown"]) <= 0.0
                         and target_abs_distance < KNIGHT_LEAP_RANGE
+                        and not is_zero_approx(move_direction)
                         and bool(enemy["on_ground"])
                         and String(enemy.get("traversal_mode", "ground")) == "ground"
                     ):
@@ -2016,8 +2022,11 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
     var target_foot_y := float(enemy.get("ai_target_foot_y", _player_foot_y()))
     var target_distance_x := target_x - float(enemy["x"])
     var target_abs_distance := absf(target_distance_x)
-    var toward_target := 1.0 if target_distance_x > 0.0 else -1.0
+    var toward_target := EnemyUtilityAI.direction_to_target(target_distance_x)
 
+    # A ladder already in use is a physical action, not an optional intent.
+    if String(enemy.get("traversal_mode", "ground")) == "ladder":
+        return _climb_enemy_ladder(enemy, delta)
     if intent in [EnemyUtilityAI.INTENT_TRAVERSE, "legacy"]:
         var ladder_scale := _update_enemy_ladder_movement(enemy, stats, delta, target_foot_y)
         if ladder_scale >= 0.0:
@@ -2025,7 +2034,11 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
 
     var move_direction := 0.0
     var speed_scale := 0.0
-    if intent != "legacy":
+    if not bool(enemy.get("on_ground", true)):
+        # Complete ballistic travel even if the decision becomes hold/shoot.
+        move_direction = float(enemy.get("air_direction", 0.0))
+        speed_scale = float(enemy.get("air_speed_scale", 1.0))
+    elif intent != "legacy":
         match intent:
             EnemyUtilityAI.INTENT_EVADE:
                 move_direction = float(enemy.get("ai_grenade_evade", 0.0))
@@ -2034,6 +2047,8 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
                 move_direction = toward_target
                 speed_scale = 1.10
             EnemyUtilityAI.INTENT_ADVANCE:
+                if target_abs_distance <= standoff:
+                    return 0.0
                 move_direction = toward_target
                 if target_abs_distance > standoff + SOLDIER_SPRINT_MARGIN:
                     speed_scale = SOLDIER_SPRINT_MULTIPLIER
@@ -2042,6 +2057,8 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
                 else:
                     speed_scale = SOLDIER_CREEP_MULTIPLIER
             EnemyUtilityAI.INTENT_RETREAT:
+                if target_abs_distance >= standoff * SOLDIER_RETREAT_RATIO + SOLDIER_COMFORT_MARGIN:
+                    return 0.0
                 move_direction = -toward_target
                 speed_scale = SOLDIER_BACKPEDAL_MULTIPLIER
             _:
@@ -2136,7 +2153,7 @@ func _update_enemy_ladder_movement(
     var speed := float(stats["speed"]) * speed_scale
     var movement_bounds := _enemy_horizontal_bounds(enemy, SOLDIER_ROAM_LIMIT + 120.0)
     enemy["x"] = clampf(
-        float(enemy["x"]) + direction * speed * delta,
+        move_toward(float(enemy["x"]), ladder_x, speed * delta),
         movement_bounds.x,
         movement_bounds.y,
     )
