@@ -31,3 +31,15 @@ Candidate files live outside Git and are admitted by SHA. Upload reviewed
 strips to the dedicated private pawn-action art bucket when its delivery
 route is ready. Integrate and validate all four weapons without changing
 collision, speed, stationary crouch or identity. Preserve rollback.
+
+## Exact authoring reference kit
+
+Use the read-only **Pawn Action · Strict v6 authoring references** workflow
+when a local authoring environment cannot retrieve the original CDN bytes.
+It runs only for changes to its own workflow/exporter or manual requests,
+not on ordinary main pushes. The small review artifact contains the four
+original PNGs verified against the existing gate hashes, four lossless
+256px transparent stationary crouch crops and a provenance manifest.
+Use the crop as the visual source and the original atlas for the gate.
+No runtime asset, public URL or R2 object is modified. Do not commit the
+artifact or substitute a resized review montage for original bytes.
