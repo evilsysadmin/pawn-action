@@ -15,6 +15,29 @@ class WeaponArtProbe extends Node2D:
 
 # Rendering stub only: the actual Player physics, input edges, collisions and
 # landing signal run without downloading the remote sprite atlases.
+class EnemyVisualProbe extends Node2D:
+    var _facing_sign := 1.0
+    var moving := false
+    var movement_speed_scale := 1.0
+    var moving_transitions := 0
+    var facing_changes := 0
+
+    func sync_state(
+        world_x: float, floor_y: float, facing: float, is_moving: bool,
+        _current_hp: int, _total_hp: int, move_speed_scale: float = 1.0
+    ) -> void:
+        position = Vector2(world_x, floor_y)
+        if not is_equal_approx(_facing_sign, facing):
+            facing_changes += 1
+        _facing_sign = -1.0 if facing < 0.0 else 1.0
+        if moving != is_moving:
+            moving_transitions += 1
+        moving = is_moving
+        movement_speed_scale = move_speed_scale
+
+    func set_idle_state(_idle_pose: String, _surprise: float) -> void:
+        pass
+
 class JumpArtProbe extends Node2D:
     func body_ready() -> bool:
         return true
@@ -1094,6 +1117,96 @@ func _run() -> void:
     _expect(moving_ticks > 0 and moving_ticks < 330, "enemy moves then settles rather than freezing or running indefinitely")
     _expect(direction_reversals == 0, "stationary target produces zero horizontal reversals over 360 physics ticks")
     print("ENEMY_TEMPORAL_TRACE ticks=360 reversals=%d moving=%d final_x=%.2f" % [direction_reversals, moving_ticks, float(steady_enemy["x"])])
+
+    # Exercise the actual _update_enemies loop with three archetypes and
+    # their visual adapters, not just isolated planner/movement helpers.
+    # A stationary target should yield one deliberate movement phase per
+    # soldier, stable facing and no repeated idle/run animation toggling.
+    var group_target := PlayerProbe.new()
+    group_target.position = Vector2(1000.0, 568.0)
+    enemy_probe.add_child(group_target)
+    enemy_probe.player = group_target
+    enemy_probe._world_size = Vector2(1800.0, 720.0)
+    enemy_probe._obstacles.clear()
+    enemy_probe._platforms.clear()
+    enemy_probe._stage_manifest = {"ladders": [], "pits": []}
+    enemy_probe._enemy_suppression_remaining = 0.0
+    enemy_probe._enemy_suppression_origin_x = -INF
+    enemy_probe.enemies.clear()
+    enemy_probe.enemy_visuals.clear()
+
+    var group_specs := [
+        {"id": "group-near-left", "type": "pawn", "x": 940.0},
+        {"id": "group-near-right", "type": "commando", "x": 1060.0},
+        {"id": "group-approach", "type": "scout", "x": 1450.0},
+    ]
+    var group_visuals := {}
+    var group_last_x := {}
+    var group_last_direction := {}
+    var group_reversals := {}
+    var group_intent := {}
+    var group_intent_changes := {}
+    var group_moving_ticks := {}
+    for spec in group_specs:
+        var group_id := String(spec["id"])
+        enemy_probe.enemies.append({
+            "id": group_id, "type": String(spec["type"]), "role": "assaulter",
+            "x": float(spec["x"]), "spawn_x": float(spec["x"]), "y": 610.0,
+            "vy": 0.0, "on_ground": true, "traversal_mode": "ground",
+            "air_direction": 0.0, "air_speed_scale": 1.0,
+            "alerted": true, "reaction": 0.0, "hp": 60, "max_hp": 60,
+            "weapon": "pistol", "cooldown": 999.0,
+            "ai_intent": EnemyUtilityAI.INTENT_HOLD,
+            "ai_decision_timer": 0.0, "ai_commit_remaining": 0.0,
+            "ai_memory_remaining": 0.0,
+        })
+        var visual := EnemyVisualProbe.new()
+        group_visuals[group_id] = visual
+        enemy_probe.enemy_visuals[group_id] = visual
+        group_last_x[group_id] = float(spec["x"])
+        group_last_direction[group_id] = 0.0
+        group_reversals[group_id] = 0
+        group_intent[group_id] = EnemyUtilityAI.INTENT_HOLD
+        group_intent_changes[group_id] = 0
+        group_moving_ticks[group_id] = 0
+
+    for tick in range(360):
+        enemy_probe._update_enemies(1.0 / 60.0)
+        for enemy in enemy_probe.enemies:
+            var group_id := String(enemy["id"])
+            var current_x := float(enemy["x"])
+            var displacement := current_x - float(group_last_x[group_id])
+            if absf(displacement) > EPSILON:
+                var direction := signf(displacement)
+                if not is_zero_approx(float(group_last_direction[group_id])) and direction != float(group_last_direction[group_id]):
+                    group_reversals[group_id] = int(group_reversals[group_id]) + 1
+                group_last_direction[group_id] = direction
+                group_moving_ticks[group_id] = int(group_moving_ticks[group_id]) + 1
+            group_last_x[group_id] = current_x
+            var intent := String(enemy.get("ai_intent", ""))
+            if intent != String(group_intent[group_id]):
+                group_intent_changes[group_id] = int(group_intent_changes[group_id]) + 1
+                group_intent[group_id] = intent
+
+    var total_group_moving_ticks := 0
+    for group_id in group_visuals:
+        var visual: EnemyVisualProbe = group_visuals[group_id]
+        total_group_moving_ticks += int(group_moving_ticks[group_id])
+        _expect(int(group_reversals[group_id]) == 0,
+            group_id + " never reverses direction against a stationary target")
+        _expect(int(group_intent_changes[group_id]) <= 2,
+            group_id + " does not flap between tactical intents")
+        _expect(visual.moving_transitions <= 2,
+            group_id + " visual does not flicker between idle and run")
+        _expect(visual.facing_changes == 0,
+            group_id + " facing remains stable while retreating or advancing")
+    _expect(total_group_moving_ticks > 0,
+        "full enemy update loop moves the group before settling")
+    print("ENEMY_GROUP_TRACE ticks=360 reversals=%s intent_changes=%s visual_transitions=%s moving_ticks=%s" % [
+        str(group_reversals), str(group_intent_changes),
+        str(group_visuals.values().map(func(v): return v.moving_transitions)),
+        str(group_moving_ticks),
+    ])
 
     enemy_probe.free()
 
