@@ -173,6 +173,35 @@ func _self_test() -> void:
     if candidate._muzzle.position != Vector2(47, -47):
         _fail("Explicit crouch walk socket was ignored")
         return
+    # Production preview code must fail closed away from the exact staging
+    # origin and must not mutate a bank on invalid/corrupt bytes.
+    if candidate._crouch_preview_url("pistol", "https://example.com") != "" or candidate._crouch_preview_url("../pistol", Art.CROUCH_PREVIEW_ORIGIN) != "":
+        _fail("Preview URL escaped exact origin/weapon allowlist")
+        return
+    var expected_url := Art.CROUCH_PREVIEW_ORIGIN + "/art/matthias/crouch-walk-v6/pistol/" + String(CANDIDATE_SHA["pistol"]) + ".png"
+    if candidate._crouch_preview_url("pistol", Art.CROUCH_PREVIEW_ORIGIN) != expected_url:
+        _fail("Preview route differs from pinned candidate")
+        return
+    var base_frames: SpriteFrames = baseline._body.sprite_frames
+    Art._full_frames_by_weapon["pistol"] = base_frames
+    Art._v6_sha_by_weapon["pistol"] = REFERENCE_SHA["pistol"]
+    if candidate._admit_crouch_preview("pistol", base_frames, PackedByteArray([1, 2, 3])) or base_frames.has_animation("crouch_walk"):
+        _fail("Invalid preview bytes modified baseline")
+        return
+    Art._full_frames_by_weapon.erase("pistol")
+    Art._v6_sha_by_weapon.erase("pistol")
+    candidate._body.sprite_frames.set_meta(Art.CROUCH_PREVIEW_META, true)
+    candidate._sync_locomotion_playback(0.30)
+    var fps: float = candidate._body.sprite_frames.get_animation_speed("crouch_walk") * candidate._body.speed_scale
+    if not is_equal_approx(fps, 24.0):
+        _fail("Candidate cadence not 24 fps at full crouch speed")
+        return
+    candidate._sync_locomotion_playback(0.15)
+    fps = candidate._body.sprite_frames.get_animation_speed("crouch_walk") * candidate._body.speed_scale
+    if not is_equal_approx(fps, 12.0):
+        _fail("Candidate cadence is not proportional to speed")
+        return
+    candidate._sync_locomotion_playback(0.30)
     var seen := {}
     var start := Time.get_ticks_msec()
     while Time.get_ticks_msec() - start < 1700:
