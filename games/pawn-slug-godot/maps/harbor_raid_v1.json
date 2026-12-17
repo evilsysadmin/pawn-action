@@ -23,7 +23,8 @@
       "w": 180,
       "h": 24,
       "kind": "low_dock",
-      "material": "wood"
+      "material": "wood",
+      "one_way": true
     },
     {
       "x": 520,
@@ -47,7 +48,8 @@
       "material": "concrete",
       "visual": {
         "lamp": true
-      }
+      },
+      "one_way": true
     },
     {
       "x": 860,
@@ -58,7 +60,8 @@
       "material": "metal",
       "visual": {
         "rail": true
-      }
+      },
+      "one_way": true
     },
     {
       "x": 1140,
@@ -66,7 +69,8 @@
       "w": 210,
       "h": 24,
       "kind": "low_dock",
-      "material": "wood"
+      "material": "wood",
+      "one_way": true
     },
     {
       "x": 1410,
@@ -74,7 +78,8 @@
       "w": 160,
       "h": 24,
       "kind": "dock",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     },
     {
       "x": 1540,
@@ -136,7 +141,8 @@
       "w": 140,
       "h": 24,
       "kind": "dock",
-      "material": "metal"
+      "material": "metal",
+      "one_way": true
     },
     {
       "x": 2420,
@@ -144,7 +150,8 @@
       "w": 190,
       "h": 24,
       "kind": "low_dock",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     },
     {
       "x": 2680,
@@ -153,7 +160,8 @@
       "h": 24,
       "kind": "dock",
       "material": "wood",
-      "route": "climb"
+      "route": "climb",
+      "one_way": true
     },
     {
       "x": 2760,
@@ -162,7 +170,8 @@
       "h": 24,
       "kind": "climb_dock",
       "material": "wood",
-      "route": "climb"
+      "route": "climb",
+      "one_way": true
     },
     {
       "x": 2860,
@@ -171,7 +180,8 @@
       "h": 24,
       "kind": "crane_perch",
       "material": "metal",
-      "route": "climb"
+      "route": "climb",
+      "one_way": true
     },
     {
       "x": 2960,
@@ -182,7 +192,8 @@
       "material": "metal",
       "visual": {
         "rail": true
-      }
+      },
+      "one_way": true
     },
     {
       "x": 2990,
@@ -191,7 +202,8 @@
       "h": 24,
       "kind": "climb_dock",
       "material": "wood",
-      "route": "climb"
+      "route": "climb",
+      "one_way": true
     },
     {
       "x": 3230,
@@ -202,7 +214,8 @@
       "material": "concrete",
       "visual": {
         "sandbags": 5
-      }
+      },
+      "one_way": true
     },
     {
       "x": 3370,
@@ -223,7 +236,8 @@
       "w": 150,
       "h": 24,
       "kind": "dock",
-      "material": "metal"
+      "material": "metal",
+      "one_way": true
     },
     {
       "x": 3700,
@@ -231,7 +245,8 @@
       "w": 210,
       "h": 24,
       "kind": "low_dock",
-      "material": "wood"
+      "material": "wood",
+      "one_way": true
     },
     {
       "x": 3980,
@@ -274,7 +289,8 @@
       "w": 170,
       "h": 24,
       "kind": "dock",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     },
     {
       "x": 4340,
@@ -302,7 +318,8 @@
       "w": 190,
       "h": 24,
       "kind": "low_dock",
-      "material": "wood"
+      "material": "wood",
+      "one_way": true
     },
     {
       "x": 4800,
@@ -313,7 +330,8 @@
       "material": "metal",
       "visual": {
         "rail": true
-      }
+      },
+      "one_way": true
     },
     {
       "x": 4940,
@@ -333,7 +351,8 @@
       "w": 220,
       "h": 24,
       "kind": "dock",
-      "material": "concrete"
+      "material": "concrete",
+      "one_way": true
     }
   ],
   "obstacles": [
