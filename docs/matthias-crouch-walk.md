@@ -74,9 +74,10 @@ render frames; it is not acceptance of the external artwork.
 ## Reversible staging preview (candidate v6)
 
 The optional Web preview requests only the exact pinned PNGs on
-`https://staging.pawnaction.shadowops.dpdns.org/art/matthias/crouch-walk-v6/<weapon>/<sha256>.png`.
+`https://staging.pawnaction.shadowops.dpdns.org/art/matthias/crouch-walk-v6/<weapon>.png`.
 The corresponding private bucket `pawn-action` object keys omit the
-`/art/` route prefix. Requires an authenticated same-origin delivery
+`/art/` route prefix. The version directory is immutable: do not overwrite
+any PNG; a different asset must use a new version and pinned digest. Requires an authenticated same-origin delivery
 route and a separately reviewed infrastructure binding. No credentials in
 Godot. Do not expose the bucket publicly or use it as an executable bucket.
 
