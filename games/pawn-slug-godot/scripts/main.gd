@@ -1326,11 +1326,12 @@ func _sync_enemy_visual(enemy: Dictionary, move_speed_scale: float) -> void:
         return
     # Enemies keep their torso/weapon facing Matthias even while retreating,
     # which reads as deliberate backpedalling instead of blind wandering.
-    var direction := float(enemy.get("visual_facing", -1.0))
+    # Facing hysteresis is presentation-only; never mutate the saved roster
+    # when rebuilding an enemy visual during mission restoration.
+    var direction := float(visual._facing_sign)
     var target_direction := EnemyUtilityAI.direction_to_target(player.global_position.x - float(enemy["x"]))
     if not is_zero_approx(target_direction):
         direction = target_direction
-    enemy["visual_facing"] = direction
     visual.sync_state(
         float(enemy["x"]),
         float(enemy.get("y", _floor_y)),
