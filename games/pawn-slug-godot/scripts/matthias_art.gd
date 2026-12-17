@@ -2165,6 +2165,8 @@ func _sync_muzzle() -> void:
     var strict_poses: Dictionary = _full_muzzle_by_weapon.get(visual_weapon, {})
     if _using_full_atlas and not strict_poses.is_empty():
         var action_key := _action if strict_poses.has(_action) else "idle"
+        if _action == "crouch_walk" and not strict_poses.has(_action) and strict_poses.has("crouch"):
+            action_key = "crouch"
         var frame_positions: Array = strict_poses.get(action_key, [])
         if not frame_positions.is_empty():
             var frame_index := clampi(_body.frame, 0, frame_positions.size() - 1)

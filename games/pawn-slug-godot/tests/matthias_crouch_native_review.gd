@@ -157,6 +157,22 @@ func _self_test() -> void:
     if not candidate._body.is_playing() or candidate._body.speed_scale <= 0.0:
         _fail("Candidate animation is not playing")
         return
+    # Candidate's upper pixels/weapon are identical to stationary crouch.
+    # Without a dedicated socket bank the strict runtime must inherit crouch,
+    # never the higher idle muzzle. Explicit authored sockets still win.
+    Art._full_muzzle_by_weapon["pistol"] = {
+        "idle": [Vector2(43, -58)], "crouch": [Vector2(45, -46.5)],
+    }
+    candidate._using_full_atlas = true
+    candidate._sync_muzzle()
+    if candidate._muzzle.position != Vector2(45, -46.5):
+        _fail("Crouch walk inherited standing muzzle")
+        return
+    Art._full_muzzle_by_weapon["pistol"]["crouch_walk"] = [Vector2(47, -47)]
+    candidate._sync_muzzle()
+    if candidate._muzzle.position != Vector2(47, -47):
+        _fail("Explicit crouch walk socket was ignored")
+        return
     var seen := {}
     var start := Time.get_ticks_msec()
     while Time.get_ticks_msec() - start < 1700:
