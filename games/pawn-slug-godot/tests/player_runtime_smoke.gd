@@ -1235,7 +1235,7 @@ func _run() -> void:
         var reversals := 0
         var last_x := float(knight["x"])
         var last_direction := 0.0
-        var moving_ticks := 0
+        var knight_moving_ticks := 0
         var airborne_ticks := 0
         for tick in range(360):
             enemy_probe._update_enemies(1.0 / 60.0)
@@ -1246,19 +1246,19 @@ func _run() -> void:
                 if not is_zero_approx(last_direction) and movement_direction != last_direction:
                     reversals += 1
                 last_direction = movement_direction
-                moving_ticks += 1
+                knight_moving_ticks += 1
             last_x = current_x
             if not bool(knight["on_ground"]):
                 airborne_ticks += 1
         var final_gap := absf(float(knight["x"]) - 1000.0)
         _expect(final_gap >= 144.0 and final_gap <= 180.0,
             "knight retreats into useful firing band on side %s" % side)
-        _expect(moving_ticks > 0 and moving_ticks < 330 and reversals == 0,
+        _expect(knight_moving_ticks > 0 and knight_moving_ticks < 330 and reversals == 0,
             "knight moves once then settles without reversing")
         _expect(airborne_ticks == 0 and knight_visual.facing_changes == 0 and knight_visual.moving_transitions <= 2,
             "knight neither hops nor flips at point-blank range")
         print("ENEMY_KNIGHT_TRACE side=%s gap=%.2f reversals=%d moving=%d airborne=%d" % [
-            side, final_gap, reversals, moving_ticks, airborne_ticks])
+            side, final_gap, reversals, knight_moving_ticks, airborne_ticks])
         knight_visual.free()
 
     # A committed advance can still trigger the knight's distinctive leap,
