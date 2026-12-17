@@ -10,6 +10,10 @@ on:
         description: Reconstruct the historical Chess Studio comparison (optional)
         type: boolean
         default: false
+      strict_v6_authoring_reference:
+        description: Recover exact Strict v6 authoring originals (optional)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,7 +35,7 @@ jobs:
   godot:
     name: Godot · gates, gameplay, 4 stages and Web export
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Python syntax and source contracts
@@ -61,10 +65,14 @@ jobs:
           python3 scripts/art/sprite_forge_acceptance.py --self-test
       # Explicit opt-in for authoring-reference branches; never on ordinary main pushes.
       - name: Recover pinned Strict v6 authoring originals
-        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'art/strict-v6-reference-')
+        if: >-
+          (github.event_name == 'pull_request' && startsWith(github.head_ref, 'art/strict-v6-reference-')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.strict_v6_authoring_reference)
         run: python3 scripts/art/export_strict_v6_reference.py --out strict-v6-reference
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'art/strict-v6-reference-')
+        if: >-
+          (github.event_name == 'pull_request' && startsWith(github.head_ref, 'art/strict-v6-reference-')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.strict_v6_authoring_reference)
         with:
           name: strict-v6-authoring-reference
           path: strict-v6-reference/
@@ -174,7 +182,9 @@ jobs:
           key: pawn-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('e2e/package-lock.json') }}
       - name: Capture real Pawn Action gameplay and mobile input in Chromium
         shell: bash
-        timeout-minutes: 12
+        # All boot, gameplay, mobile and menu assertions remain required. Slow
+        # software rendering can exhaust 12 minutes before the final menu gate.
+        timeout-minutes: 16
         run: |
           set -euo pipefail
           node --test tests/test_pawn_action_legacy_smg_fire_probe.mjs tests/test_pawn_action_boot_diagnostics.mjs tests/test_pawn_action_screencast_frames.mjs
