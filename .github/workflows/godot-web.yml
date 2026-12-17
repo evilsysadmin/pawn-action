@@ -10,6 +10,10 @@ on:
         description: Reconstruct the historical Chess Studio comparison (optional)
         type: boolean
         default: false
+      strict_v6_authoring_reference:
+        description: Recover exact Strict v6 authoring originals (optional)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +55,7 @@ jobs:
           python3 -S scripts/pawn_slug_godot_bundle.py self-test
           python3 -m pip install --disable-pip-version-check --no-deps --only-binary=:all: 'Pillow==13.0.0'
           python3 scripts/art/test_sprite_forge.py
+          python3 -m unittest discover -s tests -p 'test_pawn_action_crouch_walk_gate.py' -v
           python3 -m unittest discover -s tests -p 'test_pawn_action_asset_inventory.py' -v
           python3 scripts/art/pawn_action_asset_inventory.py
           python3 scripts/art/generate_industrial_materials.py
@@ -58,6 +63,21 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_pawn_action_matched_jump_frames.py' -v
           python3 -m unittest discover -s tests -p 'test_pawn_action_legacy_motion_review.py' -v
           python3 scripts/art/sprite_forge_acceptance.py --self-test
+      # Explicit opt-in for authoring-reference branches; never on ordinary main pushes.
+      - name: Recover pinned Strict v6 authoring originals
+        if: >-
+          (github.event_name == 'pull_request' && startsWith(github.head_ref, 'art/strict-v6-reference-')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.strict_v6_authoring_reference)
+        run: python3 scripts/art/export_strict_v6_reference.py --out strict-v6-reference
+      - uses: actions/upload-artifact@v7
+        if: >-
+          (github.event_name == 'pull_request' && startsWith(github.head_ref, 'art/strict-v6-reference-')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.strict_v6_authoring_reference)
+        with:
+          name: strict-v6-authoring-reference
+          path: strict-v6-reference/
+          if-no-files-found: error
+          retention-days: 7
       # Cache original archives, not executable output. Verify the pinned digest on every use.
       - name: Restore pinned Godot editor archive
         uses: actions/cache@v4
@@ -97,6 +117,7 @@ jobs:
             PAWN_SLUG_STAGE="$stage" PAWN_ACTION_DEFEAT_FIXTURE="$RUNNER_TEMP/pawn-action-defeat.fixture" bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/mission_snapshot_smoke.gd
           done
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_atlas_recovery_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_crouch_native_review.gd -- --self-test
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_initial_v4_atlas_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_feedback_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_ambient_smoke.gd
