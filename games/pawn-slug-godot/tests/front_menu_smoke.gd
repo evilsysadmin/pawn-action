@@ -176,6 +176,52 @@ func _capture_ground_contact(game, player: CharacterBody2D) -> void:
         ])
         _check(absf(gap) <= 6.0, "Idle frame %d visual boot gap %.2f exceeds 6 world pixels" % [index, gap])
 
+func _check_pause_audio(menu) -> void:
+    # Isolate preference writes from the actual user's saved settings.
+    var original_path: String = menu._settings_path
+    var original_volume: float = menu._master_volume
+    var original_last: float = menu._last_nonzero_volume
+    var test_path := "user://pawn_action_audio_smoke_%d.cfg" % Time.get_ticks_usec()
+    menu._settings_path = test_path
+    menu._render_audio()
+    await process_frame
+    var slider := menu._content.find_child("MasterVolume", true, false) as HSlider
+    _check(slider != null and slider.get_global_rect().size.x > 0.0, "Audio slider is laid out")
+    menu._on_master_volume_changed(0.20)
+    menu._toggle_mute()
+    _check(is_zero_approx(menu._master_volume), "Mute silences the selected volume")
+    menu._last_nonzero_volume = 0.85
+    menu._load_settings()
+    _check(is_equal_approx(menu._last_nonzero_volume, 0.20), "Muted preference retains exact prior volume after reload")
+    menu._toggle_mute()
+    _check(is_equal_approx(menu._master_volume, 0.20), "Unmute restores 20 percent, not 85 percent")
+    await process_frame
+    slider = menu._content.find_child("MasterVolume", true, false) as HSlider
+    if slider != null and slider.get_global_rect().size.x > 0.0:
+        var rect := slider.get_global_rect()
+        var touch := InputEventScreenTouch.new()
+        touch.index = 3
+        touch.pressed = true
+        touch.position = rect.position + Vector2(rect.size.x * 0.40, rect.size.y * 0.5)
+        menu._input(touch)
+        _check(is_equal_approx(menu._master_volume, 0.40), "Touch sets slider without mouse emulation")
+        var drag := InputEventScreenDrag.new()
+        drag.index = 3
+        drag.position = rect.position + Vector2(rect.size.x * 0.70, rect.size.y * 0.5)
+        menu._input(drag)
+        _check(is_equal_approx(menu._master_volume, 0.70), "Touch drag updates selected volume")
+        touch.pressed = false
+        touch.position = rect.position + Vector2(0.0, rect.size.y * 0.5)
+        menu._input(touch)
+        _check(is_zero_approx(menu._master_volume) and menu._mute_button.text == "Restaurar sonido", "Slider zero updates mute action")
+        _check(menu._touch_index == -1, "Touch release clears slider ownership")
+    menu._settings_path = original_path
+    menu._master_volume = original_volume
+    menu._last_nonzero_volume = original_last
+    menu._apply_audio()
+    menu._render_main()
+    DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
+
 func _run() -> void:
     await _setpiece_evidence()
     root.set_meta("pawn_action_boot_routed", true)
@@ -239,6 +285,7 @@ func _run() -> void:
     _check(player.hp == player.MAX_HP and player.lives == player.STARTING_LIVES, "New run must start fresh")
     game.pause_menu.toggle_pause()
     _check(paused, "Pause must still work")
+    await _check_pause_audio(game.pause_menu)
     game.pause_menu._request_exit()
     if not await _wait_scene("res://front_menu.tscn"):
         quit(1)

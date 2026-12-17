@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 GAME = Path("games/pawn-slug-godot")
 SOURCES = ("matthias_art.gd", "enemy_visual.gd", "boss_visual.gd")
 CDN = "assets.chess-studio.shadowops.dpdns.org"
+PREVIEW_ORIGIN = "https://staging.pawnaction.shadowops.dpdns.org"
+PREVIEW_WEAPONS = {"pistol", "machinegun", "shotgun", "panzerfaust"}
 MANIFEST = GAME / "assets/enemies-v4/enemy-initial-v4-manifest.json"
 URL = re.compile(r'https://[^"\s]+')
 SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -20,12 +22,34 @@ SHA256 = re.compile(r"[a-f0-9]{64}")
 
 def inventory(root: Path) -> dict:
     references = {}
+    protected_preview = []
     for name in SOURCES:
         path = GAME / "scripts" / name
-        for line_no, line in enumerate((root / path).read_text().splitlines(), 1):
+        source = (root / path).read_text()
+        for line_no, line in enumerate(source.splitlines(), 1):
             if line.lstrip().startswith("#"):
                 continue
             for url in URL.findall(line):
+                if (name == "matthias_art.gd" and url == PREVIEW_ORIGIN
+                        and line.strip() == f'const CROUCH_PREVIEW_ORIGIN := "{PREVIEW_ORIGIN}"'):
+                    # The origin constant is not itself an asset. Inventory the
+                    # four exact content-addressed protected requests separately.
+                    match = re.search(r'const CROUCH_PREVIEW_SHA := \{\n([^}]+)\}', source)
+                    if match is None or '"/art/matthias/crouch-walk-v6/%s.png"' not in source:
+                        raise ValueError("Unreviewed protected preview route")
+                    entries = [re.fullmatch(r'\s*"([a-z]+)": "([a-f0-9]{64})",\s*', row)
+                               for row in match[1].splitlines()]
+                    if any(row is None for row in entries):
+                        raise ValueError("Malformed protected preview digest")
+                    pins = {row[1]: row[2] for row in entries}
+                    if len(entries) != 4 or set(pins) != PREVIEW_WEAPONS:
+                        raise ValueError("Unexpected protected preview bank")
+                    protected_preview = [
+                        {"url": f"{PREVIEW_ORIGIN}/art/matthias/crouch-walk-v6/{weapon}.png",
+                         "sha256": sha, "availability": "not_checked", "access": "authenticated-staging-only"}
+                        for weapon, sha in sorted(pins.items())
+                    ]
+                    continue
                 parsed = urlsplit(url)
                 if parsed.hostname != CDN or parsed.query or parsed.fragment:
                     raise ValueError(f"Unreviewed art URL: {url}")
@@ -61,6 +85,7 @@ def inventory(root: Path) -> dict:
         "schema": 1,
         "publishAuthorized": False,
         "remoteReferences": remote,
+        "protectedPreviewReferences": protected_preview,
         "localMigrationCandidates": sorted(candidates, key=lambda x: x["logicalId"]),
     }
 
