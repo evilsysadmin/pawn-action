@@ -316,11 +316,9 @@ func _build_stage_geometry() -> void:
         Rect2(_world_size.x, 0.0, _boundary_thickness, _world_size.y),
         "RightBoundary",
     )
+    # Walkable catwalks are always one-way. Full solid cover belongs to obstacles.
     for index in range(_platforms.size()):
-        var one_way := false
-        if index < _platform_specs.size():
-            one_way = bool(_platform_specs[index].get("one_way", false))
-        _add_stage_body(_platforms[index], "Platform_%02d" % index, one_way)
+        _add_stage_body(_platforms[index], "Platform_%02d" % index, true)
     for index in range(_obstacles.size()):
         _add_stage_body(_obstacles[index], "Obstacle_%02d" % index)
 
@@ -344,13 +342,8 @@ func _add_stage_body(rect: Rect2, body_name: String, one_way := false) -> void:
 func _point_hits_stage_geometry(point: Vector2) -> bool:
     if point.y >= _floor_y:
         return true
-    for rect in _platforms:
-        if rect.has_point(point):
-            return true
+    # Walkable platforms support actors but never stop projectiles.
     for rect in _obstacles:
-        if rect.has_point(point):
-            return true
-    for rect in _dynamic_platform_rects():
         if rect.has_point(point):
             return true
     for rect in _destructible_geometry_rects():
@@ -367,18 +360,13 @@ func _point_hits_player_projectile_geometry(point: Vector2, explosive: bool) -> 
         return _point_hits_stage_geometry(point)
     if point.y >= _floor_y:
         return true
-    for rect in _platforms:
-        if rect.has_point(point):
-            return true
+    # Walkable platforms support actors but never stop projectiles.
     for rect in _obstacles:
         if not rect.has_point(point):
             continue
         if _player_projectile_clears_low_cover(point, rect):
             continue
         return true
-    for rect in _dynamic_platform_rects():
-        if rect.has_point(point):
-            return true
     for rect in _destructible_geometry_rects():
         if rect.has_point(point):
             return true
@@ -726,6 +714,8 @@ func _build_stage_setpieces() -> void:
             var shape := RectangleShape2D.new()
             shape.size = Vector2(width, height)
             collision.shape = shape
+            collision.one_way_collision = true
+            collision.one_way_collision_margin = PLATFORM_ONE_WAY_MARGIN
             body.add_child(collision)
             var visual = SetpieceVisual.new()
             visual.configure(kind, Vector2(width, height), theme)
@@ -761,6 +751,8 @@ func _build_stage_setpieces() -> void:
             var shape := RectangleShape2D.new()
             shape.size = Vector2(width, height)
             collision.shape = shape
+            collision.one_way_collision = true
+            collision.one_way_collision_margin = PLATFORM_ONE_WAY_MARGIN
             body.add_child(collision)
             var visual = SetpieceVisual.new()
             visual.configure(kind, Vector2(width, height), theme)
@@ -1829,18 +1821,6 @@ func _platform_blocks_line(origin: Vector2, target: Vector2) -> bool:
         return false
     var line_min_x := minf(origin.x, target.x)
     var line_max_x := maxf(origin.x, target.x)
-    for platform in _platforms:
-        var platform_min_x := platform.position.x
-        var platform_max_x := platform.position.x + platform.size.x
-        if platform_max_x < line_min_x or platform_min_x > line_max_x:
-            continue
-        var sample_x := clampf(platform.get_center().x, line_min_x, line_max_x)
-        var t := clampf((sample_x - origin.x) / dx, 0.0, 1.0)
-        var line_y := lerpf(origin.y, target.y, t)
-        var top := platform.position.y - 3.0
-        var bottom := platform.position.y + platform.size.y + 3.0
-        if line_y >= top and line_y <= bottom:
-            return true
     for obstacle in _obstacles:
         var obstacle_min_x := obstacle.position.x
         var obstacle_max_x := obstacle.end.x
@@ -1850,14 +1830,6 @@ func _platform_blocks_line(origin: Vector2, target: Vector2) -> bool:
         var t := clampf((sample_x - origin.x) / dx, 0.0, 1.0)
         var line_y := lerpf(origin.y, target.y, t)
         if line_y >= obstacle.position.y - 3.0 and line_y <= obstacle.end.y + 3.0:
-            return true
-    for platform in _dynamic_platform_rects():
-        if platform.end.x < line_min_x or platform.position.x > line_max_x:
-            continue
-        var sample_x := clampf(platform.get_center().x, line_min_x, line_max_x)
-        var t := clampf((sample_x - origin.x) / dx, 0.0, 1.0)
-        var line_y := lerpf(origin.y, target.y, t)
-        if line_y >= platform.position.y - 3.0 and line_y <= platform.end.y + 3.0:
             return true
     for obstacle in _destructible_geometry_rects():
         if obstacle.end.x < line_min_x or obstacle.position.x > line_max_x:

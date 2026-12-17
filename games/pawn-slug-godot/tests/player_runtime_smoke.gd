@@ -399,6 +399,19 @@ func _run() -> void:
     if one_way_shape != null:
         _expect(one_way_shape.one_way_collision, "plataforma one-way permite atravesarla desde abajo")
         _expect(one_way_shape.one_way_collision_margin >= 4.0, "plataforma one-way conserva margen estable")
+    # Runtime geometry and projectile/LOS policy agree even for legacy maps
+    # without one_way metadata. Obstacles and ground remain solid.
+    geometry_probe._platforms.assign([Rect2(100, 400, 180, 24)])
+    geometry_probe._obstacles.assign([Rect2(320, 390, 40, 100)])
+    geometry_probe._floor_y = 610.0
+    var through := Vector2(180, 410)
+    _expect(not geometry_probe._point_hits_stage_geometry(through), "hostile shots pass catwalk")
+    _expect(not geometry_probe._point_hits_player_projectile_geometry(through, false), "player rounds pass catwalk")
+    _expect(not geometry_probe._point_hits_player_projectile_geometry(through, true), "player rockets pass catwalk")
+    _expect(not geometry_probe._platform_blocks_line(Vector2(50, 410), Vector2(300, 410)), "catwalk does not hide target from enemy")
+    _expect(geometry_probe._point_hits_stage_geometry(Vector2(340, 430)), "solid obstacle still blocks shots")
+    _expect(geometry_probe._point_hits_stage_geometry(Vector2(180, 610)), "floor still blocks shots")
+    _expect(geometry_probe._platform_blocks_line(Vector2(300, 430), Vector2(400, 430)), "solid obstacle still blocks LOS")
     geometry_probe._map_geometry_root.free()
     geometry_probe._map_geometry_root = null
     geometry_probe.free()
