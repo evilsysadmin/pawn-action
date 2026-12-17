@@ -1161,6 +1161,10 @@ func _run() -> void:
             "ai_memory_remaining": 0.0,
         })
         var visual := EnemyVisualProbe.new()
+        # Seed the already-established target-facing direction so the trace
+        # counts real mid-combat flips, not the initial visual construction.
+        visual._facing_sign = -1.0 if float(spec["x"]) > group_target.global_position.x else 1.0
+        enemy_probe.add_child(visual)
         group_visuals[group_id] = visual
         enemy_probe.enemy_visuals[group_id] = visual
         group_last_x[group_id] = float(spec["x"])
