@@ -19,7 +19,10 @@ var _master_volume := DEFAULT_VOLUME
 var _last_nonzero_volume := DEFAULT_VOLUME
 var _transition_locked := false
 var _touch_button: Button
+var _touch_slider: HSlider
+var _mute_button: Button
 var _touch_index := -1
+var _settings_path := SETTINGS_PATH
 
 func _ready() -> void:
     process_mode = Node.PROCESS_MODE_ALWAYS
@@ -36,9 +39,14 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
     if _transition_locked:
         return
-    if event is InputEventScreenTouch and _overlay.visible:
-        _handle_menu_touch(event)
-        return
+    if _overlay.visible:
+        if event is InputEventScreenTouch:
+            _handle_menu_touch(event)
+            return
+        if event is InputEventScreenDrag and event.index == _touch_index and is_instance_valid(_touch_slider):
+            _set_slider_from_touch(_touch_slider, event.position)
+            get_viewport().set_input_as_handled()
+            return
     if not _is_pause_event(event):
         return
 
@@ -64,14 +72,33 @@ func _is_pause_event(event: InputEvent) -> bool:
 
 func lock_for_transition() -> void:
     _transition_locked = true
-    _touch_button = null
-    _touch_index = -1
+    _clear_touch_target()
     _overlay.hide()
+
+func _clear_touch_target() -> void:
+    _touch_button = null
+    _touch_slider = null
+    _touch_index = -1
+
+func _set_slider_from_touch(slider: HSlider, point: Vector2) -> void:
+    var rect := slider.get_global_rect()
+    if rect.size.x <= 0.0:
+        return
+    var ratio := clampf((point.x - rect.position.x) / rect.size.x, 0.0, 1.0)
+    slider.value = lerpf(slider.min_value, slider.max_value, ratio)
 
 func _handle_menu_touch(event: InputEventScreenTouch) -> void:
     # Touch-to-mouse emulation is deliberately disabled in this project.
     if event.pressed:
         if _touch_index != -1:
+            return
+        var slider := _content.find_child("MasterVolume", true, false) as HSlider
+        if slider != null and slider.is_visible_in_tree() and slider.get_global_rect().has_point(event.position):
+            _touch_slider = slider
+            _touch_index = event.index
+            slider.grab_focus()
+            _set_slider_from_touch(slider, event.position)
+            get_viewport().set_input_as_handled()
             return
         for child in _content.get_children():
             if child is Button and child.is_visible_in_tree() and child.get_global_rect().has_point(event.position):
@@ -82,10 +109,15 @@ func _handle_menu_touch(event: InputEventScreenTouch) -> void:
                 return
     elif event.index == _touch_index:
         var target := _touch_button
-        _touch_button = null
-        _touch_index = -1
+        var slider := _touch_slider
+        _clear_touch_target()
         get_viewport().set_input_as_handled()
-        if is_instance_valid(target) and target.is_visible_in_tree() and target.get_global_rect().has_point(event.position):
+        if is_instance_valid(slider):
+            # A cancelled touch must not move the slider one last time.
+            if not event.canceled:
+                _set_slider_from_touch(slider, event.position)
+            return
+        if not event.canceled and is_instance_valid(target) and target.is_visible_in_tree() and target.get_global_rect().has_point(event.position):
             target.pressed.emit()
 
 func toggle_pause() -> void:
@@ -103,6 +135,7 @@ func _open_pause_menu() -> void:
     pause_opened.emit()
 
 func _resume_game() -> void:
+    _clear_touch_target()
     get_tree().paused = false
     _overlay.visible = false
 
@@ -159,8 +192,8 @@ func _build_ui() -> void:
     shell.add_child(_content)
 
 func _clear_content() -> void:
-    _touch_button = null
-    _touch_index = -1
+    _clear_touch_target()
+    _mute_button = null
     var focus_owner := get_viewport().gui_get_focus_owner()
     if focus_owner != null and _content.is_ancestor_of(focus_owner):
         focus_owner.release_focus()
@@ -240,7 +273,8 @@ func _render_audio() -> void:
     slider.grab_focus()
 
     var mute_label := "Restaurar sonido" if _master_volume <= 0.001 else "Silenciar"
-    _content.add_child(_make_button(mute_label, _toggle_mute))
+    _mute_button = _make_button(mute_label, _toggle_mute)
+    _content.add_child(_mute_button)
     _content.add_child(_make_button("← Volver", _render_main))
 
 func _render_controls() -> void:
@@ -327,10 +361,12 @@ func _on_master_volume_changed(value: float) -> void:
         _last_nonzero_volume = _master_volume
     _apply_audio()
     _save_settings()
+    if is_instance_valid(_mute_button):
+        _mute_button.text = "Restaurar sonido" if _master_volume <= 0.001 else "Silenciar"
 
 func _toggle_mute() -> void:
     if _master_volume <= 0.001:
-        _master_volume = maxf(_last_nonzero_volume, DEFAULT_VOLUME)
+        _master_volume = _last_nonzero_volume if _last_nonzero_volume > 0.001 else DEFAULT_VOLUME
     else:
         _last_nonzero_volume = _master_volume
         _master_volume = 0.0
@@ -355,10 +391,13 @@ func _request_exit() -> void:
 
 func _load_settings() -> void:
     var config := ConfigFile.new()
-    if config.load(SETTINGS_PATH) != OK:
+    if config.load(_settings_path) != OK:
         return
     _fullscreen_enabled = bool(config.get_value("display", "native_fullscreen", DEFAULT_NATIVE_FULLSCREEN))
     _master_volume = clampf(float(config.get_value("audio", "master_volume", DEFAULT_VOLUME)), 0.0, 1.0)
+    _last_nonzero_volume = clampf(float(config.get_value("audio", "last_nonzero_volume", DEFAULT_VOLUME)), 0.0, 1.0)
+    if _last_nonzero_volume <= 0.001:
+        _last_nonzero_volume = DEFAULT_VOLUME
     if _master_volume > 0.001:
         _last_nonzero_volume = _master_volume
 
@@ -366,4 +405,5 @@ func _save_settings() -> void:
     var config := ConfigFile.new()
     config.set_value("display", "native_fullscreen", _fullscreen_enabled)
     config.set_value("audio", "master_volume", _master_volume)
-    config.save(SETTINGS_PATH)
+    config.set_value("audio", "last_nonzero_volume", _last_nonzero_volume)
+    config.save(_settings_path)
