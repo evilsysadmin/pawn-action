@@ -70,3 +70,29 @@ waist/boot continuity and cadence. Track wrap is preview positioning, not
 an in-game movement mechanic. The CI self-test uses only synthetic pixels
 to validate selector, stationary fallback, equal body anchor and eight
 render frames; it is not acceptance of the external artwork.
+
+## Reversible staging preview (candidate v6)
+
+The optional Web preview requests only the exact pinned PNGs on
+`https://staging.pawnaction.shadowops.dpdns.org/art/matthias/crouch-walk-v6/<weapon>.png`.
+The corresponding private bucket `pawn-action` object keys omit the
+`/art/` route prefix. The version directory is immutable: do not overwrite
+any PNG; a different asset must use a new version and pinned digest. Requires an authenticated same-origin delivery
+route and a separately reviewed infrastructure binding. No credentials in
+Godot. Do not expose the bucket publicly or use it as an executable bucket.
+
+Only already admitted Strict v6 banks are eligible. Requests are bounded,
+asynchronous, non-blocking and attempted once per bank per actor. Missing,
+invalid, redirected or stale responses leave the base bank intact. The
+pinned overlay is appended to the existing SpriteFrames; the stationary
+crouch and all other original actions remain unchanged. Candidate cadence
+is proportional to movement speed, up to 24 fps at the 0.30 crouch ratio.
+Historical banks and other origins are untouched. This is a staging-only
+experiment, not final visual approval or production promotion.
+
+Local Godot 4.7.2 real Player smoke using the four original PNGs and four
+candidate PNGs verified actual admission, rejection of bad bytes and
+duplicates, eight phases, 24 fps, 99 px/s, successful fire, zero muzzle
+delta and stationary/standing recovery. CI includes synthetic route,
+bad-byte and cadence tests. Real authenticated Web delivery and full
+staging visual acceptance are still required.
