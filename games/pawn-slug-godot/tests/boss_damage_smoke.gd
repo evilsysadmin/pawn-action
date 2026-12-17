@@ -3,6 +3,30 @@ extends SceneTree
 const BossArt := preload("res://scripts/boss_visual.gd")
 var failures := 0
 
+class HudPlayer extends CharacterBody2D:
+    signal weapon_changed(weapon_id: String, ammo_remaining: int)
+    var hp := 3
+    var lives := 3
+    var grenades := 4
+    var weapon := "pistol"
+    var ammo := -1
+
+    func current_ammo() -> int:
+        return ammo
+
+    func equip(id: String, amount: int) -> void:
+        weapon = id
+        ammo = amount
+        weapon_changed.emit(id, amount)
+
+class HudStage extends Node2D:
+    var _stage_start_x := 0.0
+    var _extraction_x := 2000.0
+    var boss_spawned := false
+    var boss_defeated := false
+    var mission_complete := false
+    var boss := {}
+
 func _initialize() -> void:
     call_deferred("_run")
 
@@ -129,7 +153,57 @@ func _capture_supply_cases(capture_dir: String) -> void:
         _expect(image.save_png(capture_dir.path_join("native-supply-cases.png")) == OK, "Save supply case gallery")
     scene.free()
 
+func _hud_ammo_feedback(capture_dir: String) -> void:
+    var stage := HudStage.new()
+    root.add_child(stage)
+    var player := HudPlayer.new()
+    player.name = "Player"
+    stage.add_child(player)
+    var hud = preload("res://scripts/hud_overlay.gd").new()
+    stage.add_child(hud)
+    hud.set_process(false)
+    _expect(hud._ammo.text == "∞" and not hud._pickup_panel.visible, "Initial pistol has no false warning")
+    player.equip("machinegun", 19)
+    hud._refresh(false)
+    _expect(hud._ammo.text == "19", "Normal ammo remains plain")
+    player.equip("machinegun", 18)
+    hud._refresh(false)
+    _expect(hud._ammo.text == "!  18" and hud._ammo.get_theme_color("font_color") == hud.GOLD, "Low ammo has textual marker")
+    player.equip("machinegun", 1)
+    player.lives = 1
+    hud._refresh(false)
+    _expect(hud._ammo.text == "!  1" and hud._ammo.get_theme_color("font_color") == Color("e77761"), "Last round is critical")
+    _expect(hud._lives.get_theme_color("font_color") == Color("e77761"), "Last life is critical")
+    if not capture_dir.is_empty():
+        await RenderingServer.frame_post_draw
+        var image := root.get_texture().get_image()
+        _expect(image != null and not image.is_empty() and image.save_png(capture_dir.path_join("native-hud-critical-ammo.png")) == OK, "Save critical HUD state")
+    player.equip("machinegun", 0)
+    _expect(not hud._pickup_panel.visible, "Depletion alone does not invent a pistol switch")
+    player.equip("pistol", -1)
+    hud._refresh(false)
+    _expect(hud._ammo.text == "∞" and hud._weapon.text == "PISTOLA", "HUD shows the equipped fallback accurately")
+    _expect(hud._pickup_panel.visible and hud._pickup_label.text == "AMETRALLADORA · AGOTADA", "Real zero-to-pistol sequence gives feedback")
+    if not capture_dir.is_empty():
+        await RenderingServer.frame_post_draw
+        var image := root.get_texture().get_image()
+        _expect(image != null and not image.is_empty() and image.save_png(capture_dir.path_join("native-hud-ammo-fallback.png")) == OK, "Save fallback HUD state")
+    hud._advance_pickup_notice(hud.PICKUP_SECONDS)
+    _expect(not hud._pickup_panel.visible, "Depletion notice expires")
+    player.equip("shotgun", 4)
+    player.equip("pistol", -1)
+    _expect(not hud._pickup_panel.visible, "Manual switch is not depletion")
+    player.equip("shotgun", 0)
+    player.equip("shotgun", 10)
+    player.equip("pistol", -1)
+    _expect(not hud._pickup_panel.visible, "Intervening refill cancels pending depletion")
+    hud.show_pickup("medkit", 1)
+    _expect(hud._pickup_label.text == "+1 SALUD", "Real pickups retain existing notice")
+    stage.free()
+
 func _run() -> void:
+    var capture_dir := OS.get_environment("PAWN_ACTION_BOSS_CAPTURE_DIR")
+    await _hud_ammo_feedback(capture_dir)
     var gallery := Node2D.new()
     root.add_child(gallery)
     var backdrop := ColorRect.new()
@@ -175,7 +249,6 @@ func _run() -> void:
         _expect(art._body.visible and is_equal_approx(art._body.modulate.a, 1.0), "Wreck remains visible")
         _expect(is_equal_approx(art._facing_root.rotation, deg_to_rad(5.0)), "Live and restored wrecks share settled rotation")
         _expect(art._facing_root.position.is_equal_approx(Vector2(0.0, 6.0)), "Live and restored wrecks share settled pose")
-    var capture_dir := OS.get_environment("PAWN_ACTION_BOSS_CAPTURE_DIR")
     if not capture_dir.is_empty():
         await RenderingServer.frame_post_draw
         var image := root.get_texture().get_image()
