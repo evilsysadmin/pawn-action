@@ -65,6 +65,8 @@ const ENEMY_TRAVERSAL_TERRAIN_AIR_SPEED_SCALE := 1.65
 const ENEMY_TRAVERSAL_PIT_AIR_SPEED_SCALE := 5.0
 const ENEMY_TRAVERSAL_TERRAIN_MIN_AIR_SPEED := 150.0
 const ENEMY_TRAVERSAL_PIT_MIN_AIR_SPEED := 285.0
+# Optional movement tuning is separate from the fixed roster stats contract.
+const ENEMY_SPRINT_OVERRIDES := {"knight": 1.45}
 const BOSS_REGULAR_RANGE := 1280.0
 const BOSS_SHELL_RANGE := 1440.0
 const BOSS_SHELL_WINDUP := 0.62
@@ -110,7 +112,7 @@ const MOVEMENT_HINT_TRAIL := 36.0
 const ENEMY_TYPES := {
     "pawn": {"hp": 34, "speed": 54.0, "width": 45.0, "height": 73.0, "standoff": 270.0},
     # Legacy type IDs stay stable for authored maps, art and saved missions.
-    "knight": {"hp": 62, "speed": 92.0, "width": 57.0, "height": 80.0, "standoff": 225.0, "sprint_multiplier": 1.45},
+    "knight": {"hp": 62, "speed": 92.0, "width": 57.0, "height": 80.0, "standoff": 225.0},
     "rook": {"hp": 112, "speed": 0.0, "width": 68.0, "height": 90.0, "standoff": 420.0},
     "bishop": {"hp": 310, "speed": 42.0, "width": 90.0, "height": 128.0, "standoff": 430.0},
     "queen": {"hp": 156, "speed": 74.0, "width": 62.0, "height": 96.0, "standoff": 345.0},
@@ -1983,7 +1985,7 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
                     return 0.0
                 move_direction = toward_target
                 if target_abs_distance > standoff + SOLDIER_SPRINT_MARGIN:
-                    speed_scale = float(stats.get("sprint_multiplier", SOLDIER_SPRINT_MULTIPLIER))
+                    speed_scale = float(ENEMY_SPRINT_OVERRIDES.get(String(enemy.get("type", "")), SOLDIER_SPRINT_MULTIPLIER))
                 elif target_abs_distance > standoff + SOLDIER_ADVANCE_MARGIN:
                     speed_scale = SOLDIER_ADVANCE_MULTIPLIER
                 else:
