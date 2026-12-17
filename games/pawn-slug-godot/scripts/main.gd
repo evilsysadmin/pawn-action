@@ -69,7 +69,6 @@ const KNIGHT_SPRINT_MULTIPLIER := 1.45
 const KNIGHT_GRAVITY := 880.0
 const KNIGHT_LEAP_SPEED := 300.0
 const KNIGHT_LEAP_RANGE := 300.0
-const KNIGHT_NEAR_SPEED_SCALE := 0.25
 const KNIGHT_INITIAL_LEAP_MIN := 0.70
 const KNIGHT_INITIAL_LEAP_MAX := 1.90
 const KNIGHT_LEAP_COOLDOWN_MIN := 2.20
@@ -1893,61 +1892,9 @@ func _update_enemies(delta: float) -> void:
             var standoff := _enemy_weapon_standoff(enemy, stats)
             if speed > 0.0:
                 _update_enemy_ai_plan(enemy, stats, standoff, delta)
-            if type == "knight":
-                var ladder_scale := _update_enemy_ladder_movement(enemy, stats, delta)
-                if ladder_scale >= 0.0:
-                    movement_speed_scale = ladder_scale
-                else:
-                    var target_x := float(enemy.get("ai_target_x", float(player.global_position.x)))
-                    var target_distance_x := target_x - float(enemy["x"])
-                    var target_abs_distance := absf(target_distance_x)
-                    var move_direction := EnemyUtilityAI.direction_to_target(target_distance_x)
-                    var knight_speed_scale := KNIGHT_NEAR_SPEED_SCALE
-                    if is_zero_approx(move_direction):
-                        knight_speed_scale = 0.0
-                    if target_abs_distance > standoff + SOLDIER_SPRINT_MARGIN:
-                        knight_speed_scale = KNIGHT_SPRINT_MULTIPLIER
-                    elif target_abs_distance > standoff:
-                        knight_speed_scale = 1.0
-                    if not bool(enemy.get("on_ground", true)):
-                        move_direction = float(enemy.get("air_direction", move_direction))
-                        knight_speed_scale = maxf(
-                            knight_speed_scale,
-                            float(enemy.get("air_speed_scale", 1.0)),
-                        )
-                    elif _enemy_try_auto_jump(enemy, move_direction):
-                        knight_speed_scale = maxf(
-                            knight_speed_scale,
-                            float(enemy.get("air_speed_scale", 1.0)),
-                        )
-                    var knight_speed := speed * knight_speed_scale
-                    var previous_x := float(enemy["x"])
-                    var movement_bounds := _enemy_horizontal_bounds(enemy, 360.0)
-                    enemy["x"] = clampf(
-                        previous_x + move_direction * knight_speed * delta,
-                        movement_bounds.x,
-                        movement_bounds.y,
-                    )
-                    if not is_equal_approx(previous_x, float(enemy["x"])):
-                        movement_speed_scale = knight_speed_scale
-                    if (
-                        float(enemy["leap_cooldown"]) <= 0.0
-                        and target_abs_distance < KNIGHT_LEAP_RANGE
-                        and not is_zero_approx(move_direction)
-                        and bool(enemy["on_ground"])
-                        and String(enemy.get("traversal_mode", "ground")) == "ground"
-                    ):
-                        _begin_enemy_jump(
-                            enemy,
-                            move_direction,
-                            KNIGHT_LEAP_SPEED,
-                            maxf(1.15, knight_speed_scale),
-                        )
-                        enemy["leap_cooldown"] = randf_range(
-                            KNIGHT_LEAP_COOLDOWN_MIN,
-                            KNIGHT_LEAP_COOLDOWN_MAX,
-                        )
-            elif speed > 0.0:
+            if speed > 0.0:
+                # All mobile archetypes execute the committed tactical intent.
+                # The knight's former separate chase ignored hold/shoot/retreat.
                 movement_speed_scale = _update_soldier_movement(
                     enemy,
                     stats,
@@ -2051,7 +1998,7 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
                     return 0.0
                 move_direction = toward_target
                 if target_abs_distance > standoff + SOLDIER_SPRINT_MARGIN:
-                    speed_scale = SOLDIER_SPRINT_MULTIPLIER
+                    speed_scale = KNIGHT_SPRINT_MULTIPLIER if String(enemy.get("type", "")) == "knight" else SOLDIER_SPRINT_MULTIPLIER
                 elif target_abs_distance > standoff + SOLDIER_ADVANCE_MARGIN:
                     speed_scale = SOLDIER_ADVANCE_MULTIPLIER
                 else:
@@ -2102,6 +2049,21 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
         speed_scale = maxf(speed_scale, float(enemy.get("air_speed_scale", 1.0)))
     elif _enemy_try_auto_jump(enemy, move_direction):
         speed_scale = maxf(speed_scale, float(enemy.get("air_speed_scale", 1.0)))
+    elif String(enemy.get("type", "")) == "knight" and intent == EnemyUtilityAI.INTENT_ADVANCE:
+        # A combat leap is a committed approach, not an unconditional hop at
+        # point-blank range. Leave room for the landing and the retreat band.
+        var leap_scale := maxf(1.15, speed_scale)
+        var flight_seconds := 2.0 * KNIGHT_LEAP_SPEED / KNIGHT_GRAVITY
+        var minimum_landing_gap := standoff * SOLDIER_RETREAT_RATIO + SOLDIER_COMFORT_MARGIN
+        if (
+            float(enemy.get("leap_cooldown", 0.0)) <= 0.0
+            and target_abs_distance < KNIGHT_LEAP_RANGE
+            and target_abs_distance - speed * leap_scale * flight_seconds >= minimum_landing_gap
+            and is_equal_approx(move_direction, toward_target)
+        ):
+            _begin_enemy_jump(enemy, move_direction, KNIGHT_LEAP_SPEED, leap_scale)
+            speed_scale = leap_scale
+            enemy["leap_cooldown"] = randf_range(KNIGHT_LEAP_COOLDOWN_MIN, KNIGHT_LEAP_COOLDOWN_MAX)
 
     var previous_x := float(enemy["x"])
     var movement_bounds := _enemy_horizontal_bounds(enemy, SOLDIER_ROAM_LIMIT)

@@ -1212,6 +1212,77 @@ func _run() -> void:
         str(group_moving_ticks),
     ])
 
+    # The former knight-only chase path ignored a retreat or shoot intent.
+    # Run the real full enemy loop on both sides of Matthias for six seconds.
+    # Assert useful retreat distance, stable facing and no repeat leap.
+    for side in [-1.0, 1.0]:
+        enemy_probe.enemies.clear()
+        enemy_probe.enemy_visuals.clear()
+        var knight := enemy_probe._enemy_from_spawn(
+            {"type": "knight", "x": 1000.0 + side * 40.0, "y": 610.0},
+            0, "knight-retreat")
+        knight["weapon"] = "pistol"
+        knight["role"] = "assaulter"
+        knight["alerted"] = true
+        knight["reaction"] = 0.0
+        knight["cooldown"] = 999.0
+        knight["leap_cooldown"] = 0.0
+        enemy_probe.enemies.append(knight)
+        var knight_visual := EnemyVisualProbe.new()
+        knight_visual._facing_sign = -side
+        enemy_probe.add_child(knight_visual)
+        enemy_probe.enemy_visuals[knight["id"]] = knight_visual
+        var reversals := 0
+        var last_x := float(knight["x"])
+        var last_direction := 0.0
+        var moving_ticks := 0
+        var airborne_ticks := 0
+        for tick in range(360):
+            enemy_probe._update_enemies(1.0 / 60.0)
+            var current_x := float(knight["x"])
+            var displacement := current_x - last_x
+            if absf(displacement) > EPSILON:
+                var movement_direction := signf(displacement)
+                if not is_zero_approx(last_direction) and movement_direction != last_direction:
+                    reversals += 1
+                last_direction = movement_direction
+                moving_ticks += 1
+            last_x = current_x
+            if not bool(knight["on_ground"]):
+                airborne_ticks += 1
+        var final_gap := absf(float(knight["x"]) - 1000.0)
+        _expect(final_gap >= 144.0 and final_gap <= 180.0,
+            "knight retreats into useful firing band on side %s" % side)
+        _expect(moving_ticks > 0 and moving_ticks < 330 and reversals == 0,
+            "knight moves once then settles without reversing")
+        _expect(airborne_ticks == 0 and knight_visual.facing_changes == 0 and knight_visual.moving_transitions <= 2,
+            "knight neither hops nor flips at point-blank range")
+        print("ENEMY_KNIGHT_TRACE side=%s gap=%.2f reversals=%d moving=%d airborne=%d" % [
+            side, final_gap, reversals, moving_ticks, airborne_ticks])
+        knight_visual.free()
+
+    # A committed advance can still trigger the knight's distinctive leap,
+    # and physical air travel continues even if the tactical intent changes.
+    var leap_knight := enemy_probe._enemy_from_spawn(
+        {"type": "knight", "x": 720.0, "y": 610.0}, 0, "knight-leap")
+    leap_knight["alerted"] = true
+    leap_knight["ai_intent"] = EnemyUtilityAI.INTENT_ADVANCE
+    leap_knight["ai_target_x"] = 1000.0
+    leap_knight["ai_target_foot_y"] = 610.0
+    leap_knight["leap_cooldown"] = 0.0
+    var knight_stats: Dictionary = enemy_probe.ENEMY_TYPES["knight"]
+    enemy_probe._update_soldier_movement(leap_knight, knight_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
+    _expect(not bool(leap_knight["on_ground"]) and float(leap_knight["vy"]) < 0.0,
+        "purposeful knight advance retains its distinctive leap")
+    leap_knight["ai_intent"] = EnemyUtilityAI.INTENT_HOLD
+    for tick in range(90):
+        if bool(leap_knight["on_ground"]):
+            break
+        enemy_probe._update_soldier_movement(leap_knight, knight_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
+        enemy_probe._update_enemy_vertical(leap_knight, 1.0 / 60.0)
+    _expect(bool(leap_knight["on_ground"]) and float(leap_knight["x"]) > 720.0 and float(leap_knight["x"]) < 856.0,
+        "committed knight leap lands before the retreat band")
+
     enemy_probe.free()
 
     traversal_host.queue_free()
