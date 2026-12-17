@@ -316,11 +316,9 @@ func _build_stage_geometry() -> void:
         Rect2(_world_size.x, 0.0, _boundary_thickness, _world_size.y),
         "RightBoundary",
     )
+    # Walkable catwalks are always one-way. Full solid cover belongs to obstacles.
     for index in range(_platforms.size()):
-        var one_way := false
-        if index < _platform_specs.size():
-            one_way = bool(_platform_specs[index].get("one_way", false))
-        _add_stage_body(_platforms[index], "Platform_%02d" % index, one_way)
+        _add_stage_body(_platforms[index], "Platform_%02d" % index, true)
     for index in range(_obstacles.size()):
         _add_stage_body(_obstacles[index], "Obstacle_%02d" % index)
 
@@ -344,13 +342,8 @@ func _add_stage_body(rect: Rect2, body_name: String, one_way := false) -> void:
 func _point_hits_stage_geometry(point: Vector2) -> bool:
     if point.y >= _floor_y:
         return true
-    for rect in _platforms:
-        if rect.has_point(point):
-            return true
+    # Walkable platforms support actors but never stop projectiles.
     for rect in _obstacles:
-        if rect.has_point(point):
-            return true
-    for rect in _dynamic_platform_rects():
         if rect.has_point(point):
             return true
     for rect in _destructible_geometry_rects():
@@ -367,18 +360,13 @@ func _point_hits_player_projectile_geometry(point: Vector2, explosive: bool) -> 
         return _point_hits_stage_geometry(point)
     if point.y >= _floor_y:
         return true
-    for rect in _platforms:
-        if rect.has_point(point):
-            return true
+    # Walkable platforms support actors but never stop projectiles.
     for rect in _obstacles:
         if not rect.has_point(point):
             continue
         if _player_projectile_clears_low_cover(point, rect):
             continue
         return true
-    for rect in _dynamic_platform_rects():
-        if rect.has_point(point):
-            return true
     for rect in _destructible_geometry_rects():
         if rect.has_point(point):
             return true
@@ -726,6 +714,8 @@ func _build_stage_setpieces() -> void:
             var shape := RectangleShape2D.new()
             shape.size = Vector2(width, height)
             collision.shape = shape
+            collision.one_way_collision = true
+            collision.one_way_collision_margin = PLATFORM_ONE_WAY_MARGIN
             body.add_child(collision)
             var visual = SetpieceVisual.new()
             visual.configure(kind, Vector2(width, height), theme)
@@ -761,6 +751,8 @@ func _build_stage_setpieces() -> void:
             var shape := RectangleShape2D.new()
             shape.size = Vector2(width, height)
             collision.shape = shape
+            collision.one_way_collision = true
+            collision.one_way_collision_margin = PLATFORM_ONE_WAY_MARGIN
             body.add_child(collision)
             var visual = SetpieceVisual.new()
             visual.configure(kind, Vector2(width, height), theme)
@@ -1326,7 +1318,12 @@ func _sync_enemy_visual(enemy: Dictionary, move_speed_scale: float) -> void:
         return
     # Enemies keep their torso/weapon facing Matthias even while retreating,
     # which reads as deliberate backpedalling instead of blind wandering.
-    var direction := -1.0 if player.global_position.x < float(enemy["x"]) else 1.0
+    # Facing hysteresis is presentation-only; never mutate the saved roster
+    # when rebuilding an enemy visual during mission restoration.
+    var direction := float(visual._facing_sign)
+    var target_direction := EnemyUtilityAI.direction_to_target(player.global_position.x - float(enemy["x"]))
+    if not is_zero_approx(target_direction):
+        direction = target_direction
     visual.sync_state(
         float(enemy["x"]),
         float(enemy.get("y", _floor_y)),
@@ -1747,10 +1744,8 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
     var urgent_evade := not is_zero_approx(grenade_evade)
 
     if (
-        not urgent_evade
-        and decision_timer > 0.0
-        and commit_remaining > 0.0
-        and String(enemy.get("ai_intent", "")) != ""
+        String(enemy.get("ai_intent", "")) != ""
+        and not EnemyUtilityAI.should_replan(decision_timer, commit_remaining, target_known, urgent_evade)
     ):
         return
 
@@ -1829,18 +1824,6 @@ func _platform_blocks_line(origin: Vector2, target: Vector2) -> bool:
         return false
     var line_min_x := minf(origin.x, target.x)
     var line_max_x := maxf(origin.x, target.x)
-    for platform in _platforms:
-        var platform_min_x := platform.position.x
-        var platform_max_x := platform.position.x + platform.size.x
-        if platform_max_x < line_min_x or platform_min_x > line_max_x:
-            continue
-        var sample_x := clampf(platform.get_center().x, line_min_x, line_max_x)
-        var t := clampf((sample_x - origin.x) / dx, 0.0, 1.0)
-        var line_y := lerpf(origin.y, target.y, t)
-        var top := platform.position.y - 3.0
-        var bottom := platform.position.y + platform.size.y + 3.0
-        if line_y >= top and line_y <= bottom:
-            return true
     for obstacle in _obstacles:
         var obstacle_min_x := obstacle.position.x
         var obstacle_max_x := obstacle.end.x
@@ -1850,14 +1833,6 @@ func _platform_blocks_line(origin: Vector2, target: Vector2) -> bool:
         var t := clampf((sample_x - origin.x) / dx, 0.0, 1.0)
         var line_y := lerpf(origin.y, target.y, t)
         if line_y >= obstacle.position.y - 3.0 and line_y <= obstacle.end.y + 3.0:
-            return true
-    for platform in _dynamic_platform_rects():
-        if platform.end.x < line_min_x or platform.position.x > line_max_x:
-            continue
-        var sample_x := clampf(platform.get_center().x, line_min_x, line_max_x)
-        var t := clampf((sample_x - origin.x) / dx, 0.0, 1.0)
-        var line_y := lerpf(origin.y, target.y, t)
-        if line_y >= platform.position.y - 3.0 and line_y <= platform.end.y + 3.0:
             return true
     for obstacle in _destructible_geometry_rects():
         if obstacle.end.x < line_min_x or obstacle.position.x > line_max_x:
@@ -1926,8 +1901,10 @@ func _update_enemies(delta: float) -> void:
                     var target_x := float(enemy.get("ai_target_x", float(player.global_position.x)))
                     var target_distance_x := target_x - float(enemy["x"])
                     var target_abs_distance := absf(target_distance_x)
-                    var move_direction := 1.0 if target_distance_x > 0.0 else -1.0
+                    var move_direction := EnemyUtilityAI.direction_to_target(target_distance_x)
                     var knight_speed_scale := KNIGHT_NEAR_SPEED_SCALE
+                    if is_zero_approx(move_direction):
+                        knight_speed_scale = 0.0
                     if target_abs_distance > standoff + SOLDIER_SPRINT_MARGIN:
                         knight_speed_scale = KNIGHT_SPRINT_MULTIPLIER
                     elif target_abs_distance > standoff:
@@ -1956,6 +1933,7 @@ func _update_enemies(delta: float) -> void:
                     if (
                         float(enemy["leap_cooldown"]) <= 0.0
                         and target_abs_distance < KNIGHT_LEAP_RANGE
+                        and not is_zero_approx(move_direction)
                         and bool(enemy["on_ground"])
                         and String(enemy.get("traversal_mode", "ground")) == "ground"
                     ):
@@ -2044,8 +2022,11 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
     var target_foot_y := float(enemy.get("ai_target_foot_y", _player_foot_y()))
     var target_distance_x := target_x - float(enemy["x"])
     var target_abs_distance := absf(target_distance_x)
-    var toward_target := 1.0 if target_distance_x > 0.0 else -1.0
+    var toward_target := EnemyUtilityAI.direction_to_target(target_distance_x)
 
+    # A ladder already in use is a physical action, not an optional intent.
+    if String(enemy.get("traversal_mode", "ground")) == "ladder":
+        return _climb_enemy_ladder(enemy, delta)
     if intent in [EnemyUtilityAI.INTENT_TRAVERSE, "legacy"]:
         var ladder_scale := _update_enemy_ladder_movement(enemy, stats, delta, target_foot_y)
         if ladder_scale >= 0.0:
@@ -2053,7 +2034,11 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
 
     var move_direction := 0.0
     var speed_scale := 0.0
-    if intent != "legacy":
+    if not bool(enemy.get("on_ground", true)):
+        # Complete ballistic travel even if the decision becomes hold/shoot.
+        move_direction = float(enemy.get("air_direction", 0.0))
+        speed_scale = float(enemy.get("air_speed_scale", 1.0))
+    elif intent != "legacy":
         match intent:
             EnemyUtilityAI.INTENT_EVADE:
                 move_direction = float(enemy.get("ai_grenade_evade", 0.0))
@@ -2062,6 +2047,8 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
                 move_direction = toward_target
                 speed_scale = 1.10
             EnemyUtilityAI.INTENT_ADVANCE:
+                if target_abs_distance <= standoff:
+                    return 0.0
                 move_direction = toward_target
                 if target_abs_distance > standoff + SOLDIER_SPRINT_MARGIN:
                     speed_scale = SOLDIER_SPRINT_MULTIPLIER
@@ -2070,6 +2057,8 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
                 else:
                     speed_scale = SOLDIER_CREEP_MULTIPLIER
             EnemyUtilityAI.INTENT_RETREAT:
+                if target_abs_distance >= standoff * SOLDIER_RETREAT_RATIO + SOLDIER_COMFORT_MARGIN:
+                    return 0.0
                 move_direction = -toward_target
                 speed_scale = SOLDIER_BACKPEDAL_MULTIPLIER
             _:
@@ -2164,7 +2153,7 @@ func _update_enemy_ladder_movement(
     var speed := float(stats["speed"]) * speed_scale
     var movement_bounds := _enemy_horizontal_bounds(enemy, SOLDIER_ROAM_LIMIT + 120.0)
     enemy["x"] = clampf(
-        float(enemy["x"]) + direction * speed * delta,
+        move_toward(float(enemy["x"]), ladder_x, speed * delta),
         movement_bounds.x,
         movement_bounds.y,
     )

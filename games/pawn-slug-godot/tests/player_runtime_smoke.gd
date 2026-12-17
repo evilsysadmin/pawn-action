@@ -399,6 +399,19 @@ func _run() -> void:
     if one_way_shape != null:
         _expect(one_way_shape.one_way_collision, "plataforma one-way permite atravesarla desde abajo")
         _expect(one_way_shape.one_way_collision_margin >= 4.0, "plataforma one-way conserva margen estable")
+    # Runtime geometry and projectile/LOS policy agree even for legacy maps
+    # without one_way metadata. Obstacles and ground remain solid.
+    geometry_probe._platforms.assign([Rect2(100, 400, 180, 24)])
+    geometry_probe._obstacles.assign([Rect2(320, 390, 40, 100)])
+    geometry_probe._floor_y = 610.0
+    var through := Vector2(180, 410)
+    _expect(not geometry_probe._point_hits_stage_geometry(through), "hostile shots pass catwalk")
+    _expect(not geometry_probe._point_hits_player_projectile_geometry(through, false), "player rounds pass catwalk")
+    _expect(not geometry_probe._point_hits_player_projectile_geometry(through, true), "player rockets pass catwalk")
+    _expect(not geometry_probe._platform_blocks_line(Vector2(50, 410), Vector2(300, 410)), "catwalk does not hide target from enemy")
+    _expect(geometry_probe._point_hits_stage_geometry(Vector2(340, 430)), "solid obstacle still blocks shots")
+    _expect(geometry_probe._point_hits_stage_geometry(Vector2(180, 610)), "floor still blocks shots")
+    _expect(geometry_probe._platform_blocks_line(Vector2(300, 430), Vector2(400, 430)), "solid obstacle still blocks LOS")
     geometry_probe._map_geometry_root.free()
     geometry_probe._map_geometry_root = null
     geometry_probe.free()
@@ -686,6 +699,16 @@ func _run() -> void:
         "commando favorece traversal más que pawn sobre la misma policy",
     )
 
+    # Decision ticks cannot cut an action short; emergency evasion can.
+    _expect(not EnemyUtilityAI.should_replan(0.0, 0.25, true, false), "decision tick preserves committed intent")
+    _expect(EnemyUtilityAI.should_replan(0.0, 0.0, true, false), "expired commitment permits reevaluation")
+    _expect(EnemyUtilityAI.should_replan(0.2, 0.4, true, true), "urgent hazard interrupts commitment")
+    _expect(EnemyUtilityAI.should_replan(0.2, 0.4, false, false), "expired target memory interrupts commitment")
+    for offset in [-10.0, 0.0, 10.0]:
+        _expect(is_zero_approx(EnemyUtilityAI.direction_to_target(float(offset))), "close target does not flip movement")
+    _expect(EnemyUtilityAI.direction_to_target(-30.0) == -1.0, "target outside deadband to left")
+    _expect(EnemyUtilityAI.direction_to_target(30.0) == 1.0, "target outside deadband to right")
+
     # Enemy traversal probe: mobile enemies should read authored geometry
     # instead of freezing below platforms or phasing through crates/pits.
     var enemy_probe = MainRuntime.new()
@@ -950,6 +973,32 @@ func _run() -> void:
         "on_ground": true,
         "traversal_mode": "ground",
     }
+    var committed_climber := ladder_enemy.duplicate(true)
+    committed_climber["traversal_mode"] = "ladder"
+    committed_climber["traversal_ladder"] = {"x": 320.0, "_target_y": 456.0, "_ascending": true}
+    committed_climber["x"] = 320.0
+    committed_climber["on_ground"] = false
+    committed_climber["ai_intent"] = EnemyUtilityAI.INTENT_SHOOT
+    var climber_stats: Dictionary = enemy_probe.ENEMY_TYPES["commando"]
+    enemy_probe._update_soldier_movement(committed_climber, climber_stats, 270.0, 20.0, 20.0, 0.1)
+    _expect(float(committed_climber["y"]) < 610.0, "started climb continues even when intent changes")
+    var committed_jumper := ladder_enemy.duplicate(true)
+    committed_jumper["traversal_mode"] = "jump"
+    committed_jumper["on_ground"] = false
+    committed_jumper["air_direction"] = 1.0
+    committed_jumper["air_speed_scale"] = 1.3
+    committed_jumper["ai_intent"] = EnemyUtilityAI.INTENT_HOLD
+    enemy_probe._update_soldier_movement(committed_jumper, climber_stats, 270.0, -20.0, 20.0, 0.1)
+    _expect(float(committed_jumper["x"]) > 250.0, "committed jump retains horizontal travel during hold")
+
+    for tick in range(90):
+        if String(committed_climber["traversal_mode"]) != "ladder":
+            break
+        committed_climber["ai_intent"] = EnemyUtilityAI.INTENT_HOLD if tick % 2 == 0 else EnemyUtilityAI.INTENT_SHOOT
+        enemy_probe._update_soldier_movement(committed_climber, climber_stats, 270.0, 20.0, 20.0, 1.0 / 60.0)
+    _expect(String(committed_climber["traversal_mode"]) == "ground", "climber completes ladder despite changing intentions")
+    _expect(absf(float(committed_climber["y"]) - 456.0) <= EPSILON, "climber reaches authored landing height")
+
     var route_ladder := enemy_probe._enemy_route_ladder_toward(ladder_enemy, 456.0)
     _expect(not route_ladder.is_empty(), "enemigo móvil encuentra escalera que conecta su nivel con Matthias")
     if not route_ladder.is_empty():
@@ -1010,6 +1059,42 @@ func _run() -> void:
     _expect(absf(landing_y - 550.0) <= EPSILON, "enemigo puede aterrizar/trepar sobre una caja")
     _expect(not enemy_probe._enemy_pit_below_x(650.0), "suelo normal sigue siendo soporte enemigo")
     _expect(enemy_probe._enemy_pit_below_x(760.0), "hueco authored elimina soporte enemigo")
+    # Six seconds of real AI planning + soldier movement on an unobstructed
+    # floor segment. A stationary nearby target should cause one deliberate
+    # retreat, then a stop, never repetitive advance/backpedal oscillation.
+    pursuit_target.position = Vector2(1000.0, 568.0)
+    var steady_enemy := {
+        "id": "temporal-pawn", "type": "pawn", "role": "assaulter",
+        "x": 1040.0, "spawn_x": 1040.0, "y": 610.0,
+        "vy": 0.0, "on_ground": true, "traversal_mode": "ground",
+        "air_direction": 0.0, "air_speed_scale": 1.0, "alerted": true,
+        "hp": 34, "ai_intent": EnemyUtilityAI.INTENT_HOLD,
+        "ai_decision_timer": 0.0, "ai_commit_remaining": 0.0,
+        "ai_memory_remaining": 0.0
+    }
+    var retreat_stats: Dictionary = enemy_probe.ENEMY_TYPES["pawn"]
+    var previous_direction := 0.0
+    var direction_reversals := 0
+    var moving_ticks := 0
+    for tick in range(360):
+        var before_x := float(steady_enemy["x"])
+        var dx := 1000.0 - before_x
+        enemy_probe._update_enemy_ai_plan(steady_enemy, retreat_stats, 270.0, 1.0 / 60.0)
+        enemy_probe._update_soldier_movement(steady_enemy, retreat_stats, 270.0, dx, absf(dx), 1.0 / 60.0)
+        enemy_probe._update_enemy_vertical(steady_enemy, 1.0 / 60.0)
+        var displacement := float(steady_enemy["x"]) - before_x
+        if absf(displacement) > EPSILON:
+            var direction := signf(displacement)
+            if not is_zero_approx(previous_direction) and direction != previous_direction:
+                direction_reversals += 1
+            previous_direction = direction
+            moving_ticks += 1
+    _expect(float(steady_enemy["x"]) > 1140.0, "nearby enemy deliberately retreats to useful distance")
+    _expect(float(steady_enemy["x"]) < 1210.0, "enemy stops retreating in comfortable band")
+    _expect(moving_ticks > 0 and moving_ticks < 330, "enemy moves then settles rather than freezing or running indefinitely")
+    _expect(direction_reversals == 0, "stationary target produces zero horizontal reversals over 360 physics ticks")
+    print("ENEMY_TEMPORAL_TRACE ticks=360 reversals=%d moving=%d final_x=%.2f" % [direction_reversals, moving_ticks, float(steady_enemy["x"])])
+
     enemy_probe.free()
 
     traversal_host.queue_free()

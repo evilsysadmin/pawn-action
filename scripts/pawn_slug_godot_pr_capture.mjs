@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { captureMatchedPistolJump } from './pawn_action_matched_jump.mjs';
+import {makeFrameCollector, selectJumpFrames, REQUIRED_JUMP_FRAMES, PRE_ROLL_MS, POST_ROLL_LIMIT_MS} from './pawn_action_screencast_frames.mjs';
 import { safeResourceUrl, makeBootFailureReport } from './pawn_action_boot_diagnostics.mjs';
 
 const requireFromE2e = createRequire(new URL('../e2e/package.json', import.meta.url));
@@ -349,22 +350,38 @@ async function recordSmgJump(attempt) {
   const airborneBefore = await count('player-airborne');
   const landedBefore = await count('player-landed');
   const screencast = await page.context().newCDPSession(page);
-  const jumpFrames = [];
+  const collector = makeFrameCollector();
+  const jumpFrames = collector.frames;
   screencast.on('Page.screencastFrame', ({ data, sessionId }) => {
-    if (jumpFrames.length < 160) jumpFrames.push(Buffer.from(data, 'base64'));
+    // ACK before work on the payload. Chromium throttles unacknowledged frames.
     void screencast.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+    collector.add(data);
   });
   await screencast.send('Page.startScreencast', {
     format: 'png', everyNthFrame: 1, maxWidth: 1280, maxHeight: 720,
   });
+  let coreFrameCount = 0;
+  let postRollMs = 0;
   try {
-    await page.keyboard.down('ArrowRight');
-    await page.keyboard.down('Space');
-    // Preserve the same input duration and native compositor resolution.
-    await page.waitForTimeout(2600);
+    // Let the compositor deliver the initial grounded frame before input.
+    await page.waitForTimeout(PRE_ROLL_MS);
+    try {
+      await page.keyboard.down('ArrowRight');
+      await page.keyboard.down('Space');
+      // Preserve the same input duration and native compositor resolution.
+      await page.waitForTimeout(2600);
+    } finally {
+      await page.keyboard.up('Space');
+      await page.keyboard.up('ArrowRight');
+    }
+    coreFrameCount = jumpFrames.length;
+    // Keep recording the real settling/landing tail only when transport
+    // under-sampled. Do not extend input, repeat frames or synthesize pixels.
+    while (jumpFrames.length < REQUIRED_JUMP_FRAMES && postRollMs < POST_ROLL_LIMIT_MS) {
+      await page.waitForTimeout(100);
+      postRollMs += 100;
+    }
   } finally {
-    await page.keyboard.up('Space');
-    await page.keyboard.up('ArrowRight');
     await screencast.send('Page.stopScreencast').catch(() => {});
     await screencast.detach().catch(() => {});
   }
@@ -380,16 +397,18 @@ async function recordSmgJump(attempt) {
     landedAfter = await count('player-landed');
   }
   const physicsPassed = airborneAfter > airborneBefore && landedAfter > landedBefore;
-  const accepted = physicsPassed && jumpFrames.length >= 16;
+  const accepted = physicsPassed && jumpFrames.length >= REQUIRED_JUMP_FRAMES;
   const dir = accepted ? outputDir + '/jump-screencast-source'
     : outputDir + '/jump-screencast-rejected-' + attempt;
   await mkdir(dir, { recursive: true });
   for (let i = 0; i < jumpFrames.length; i += 1) {
-    await writeFile(dir + '/frame-' + String(i).padStart(3, '0') + '.png', jumpFrames[i]);
+    await writeFile(dir + '/frame-' + String(i).padStart(3, '0') + '.png', Buffer.from(jumpFrames[i], 'base64'));
   }
   await writeFile(dir + '/capture.json', JSON.stringify({
     source: 'chromium-cdp-compositor', sourceFrameCount: jumpFrames.length,
-    durationMs: 2600, selectedFrameCount: 16, attempt, accepted,
+    durationMs: PRE_ROLL_MS + 2600 + postRollMs,
+    inputHoldMs: 2600, preRollMs: PRE_ROLL_MS, postRollMs, coreFrameCount,
+    selectedFrameCount: accepted ? REQUIRED_JUMP_FRAMES : 0, attempt, accepted,
     airborneBefore, airborneAfter, landedBefore, landedAfter,
   }, null, 2) + '\n');
   if (!physicsPassed) {
@@ -410,11 +429,12 @@ if (!jumpRecording.accepted) {
     jumpRecording.jumpFrames.length);
 }
 const { jumpStage, jumpFrames, airborneBefore, airborneAfter, landedBefore, landedAfter } = jumpRecording;
-for (let frame = 0; frame < 16; frame += 1) {
+const selectedJumpIndices = selectJumpFrames(jumpFrames);
+for (let frame = 0; frame < selectedJumpIndices.length; frame += 1) {
   const label = `55-smg-jump-fall-${String(frame).padStart(2, '0')}`;
   const path = `${outputDir}/${label}.png`;
-  const sampled = Math.round(frame * (jumpFrames.length - 1) / 15);
-  await writeFile(path, jumpFrames[sampled]);
+  const sampled = selectedJumpIndices[frame];
+  await writeFile(path, Buffer.from(jumpFrames[sampled], 'base64'));
   captures.push({ label, path, kind: 'overview' });
 }
 execFileSync('python3', ['scripts/pawn_action_jump_screencast_crops.py', outputDir], {
