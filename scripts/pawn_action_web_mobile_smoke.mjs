@@ -246,6 +246,78 @@ async function assertRenderedEdges(targetPage, name) {
   return {phase: name, edges, box};
 }
 
+// Run the actual Web export at a wholly intercepted staging origin. This
+// checks the staging-only runtime path under CSP, without contacting staging,
+// using credentials, or pretending a fixture is approved sprite artwork.
+async function assertProtectedCrouchRequests() {
+  const local = new URL(indexUrl);
+  const origin = 'https://staging.pawnaction.shadowops.dpdns.org';
+  const weapons = ['pistol', 'machinegun', 'shotgun', 'panzerfaust'];
+  const paths = weapons.map(w => '/art/matthias/crouch-walk-v6/' + w + '.png');
+  const target = new URL(local.pathname + '?stage=industrial_front_v1', origin);
+  const isolated = await browser.newContext({ viewport: {width: 1280, height: 720}, serviceWorkers: 'block' });
+  const requested = new Set();
+  const cookieSeen = new Set();
+  const failed = new Set();
+  const errors = [];
+  try {
+    // A non-secret sentinel verifies same-origin cookie transport without
+    // using or accessing any real account session.
+    await isolated.addCookies([{ name: 'pawn_crouch_ci', value: 'fixture', url: origin, secure: true, httpOnly: true, sameSite: 'Strict' }]);
+    await isolated.route(origin + '/**', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (paths.includes(url.pathname) && !url.search && request.method() === 'GET') {
+        requested.add(url.pathname);
+        const headers = await request.allHeaders();
+        if ((headers.cookie || '').split(';').some(v => v.trim() === 'pawn_crouch_ci=fixture')) cookieSeen.add(url.pathname);
+        // Deliberately unavailable: no synthetic art may pass pinned SHA admission.
+        return route.fulfill({status: 401, contentType: 'application/json', body: '{"error":"authentication_required"}'});
+      }
+      if (url.pathname.startsWith('/art/')) return route.fulfill({status: 404, body: ''});
+      // Every staging request is served from the local CI export, never
+      // forwarded to the real protected host. No cookies are forwarded.
+      if (request.method() !== 'GET' && request.method() !== 'HEAD') return route.fulfill({status: 405, body: ''});
+      const source = new URL(local.origin);
+      source.pathname = url.pathname;
+      source.search = url.search;
+      const response = await isolated.request.fetch(source.href, {method: request.method(), maxRedirects: 0});
+      const headers = response.headers();
+      if (request.resourceType() === 'document') headers['content-security-policy'] = protectedCsp;
+      return route.fulfill({response, headers});
+    });
+    const run = await isolated.newPage();
+    await run.addInitScript(() => {
+      window.__crouchCiEvents = [];
+      window.__crouchCiEvalViolations = [];
+      window.addEventListener('message', e => {
+        if (e.data?.source === 'pawn-slug-godot') window.__crouchCiEvents.push(e.data.type);
+      });
+      window.addEventListener('securitypolicyviolation', e => {
+        if (e.blockedURI === 'eval') window.__crouchCiEvalViolations.push(e.effectiveDirective);
+      });
+    });
+    run.on('pageerror', e => errors.push(String(e)));
+    run.on('console', message => {
+      const match = /^Matthias crouch-walk unavailable: weapon=(pistol|machinegun|shotgun|panzerfaust) result=\d+ http=401$/.exec(message.text());
+      if (match) failed.add(match[1]);
+      if (/refused to evaluate a string|unsafe-eval.*content security policy|content security policy.*unsafe-eval/i.test(message.text())) errors.push('Forbidden JS evaluation');
+    });
+    const responses = paths.map(p => run.waitForResponse(r => r.url() === origin + p && r.status() === 401, {timeout: 120000}));
+    await Promise.all([run.goto(target.href, {waitUntil:'domcontentloaded', timeout:45000}), ...responses]);
+    await run.waitForFunction(() => window.__crouchCiEvents.includes('ready'), null, {timeout:60000});
+    // Wait for Godot's HTTPRequest completion callbacks, not merely network I/O.
+    for (let attempt = 0; attempt < 50 && failed.size !== weapons.length; attempt++) await run.waitForTimeout(100);
+    const violations = await run.evaluate(() => window.__crouchCiEvalViolations);
+    if (requested.size !== 4 || cookieSeen.size !== 4 || failed.size !== 4 || errors.length || violations.length) {
+      throw new Error('Protected crouch transport failed: ' + JSON.stringify({requested:[...requested], cookieSeen:[...cookieSeen], failed:[...failed], errors, violations}));
+    }
+    return {phase:'protected-crouch-transport', requested:4, sameOriginCookie:4, rejected401:4, actualWebExport:true, simulatedDelivery:true};
+  } finally {
+    await isolated.close();
+  }
+}
+
 const results = { schema: 1, viewport, phases: [] };
 try {
   results.phases.push({ phase: 'cold', ...await boot() });
@@ -482,6 +554,8 @@ try {
   } finally {
     await persistenceContext.close();
   }
+
+  results.phases.push(await assertProtectedCrouchRequests());
 
   if (pageErrors.length > 0) {
     throw new Error('Mobile JS errors: ' + JSON.stringify(pageErrors));
