@@ -34,18 +34,16 @@ collision, speed, stationary crouch or identity. Preserve rollback.
 
 ## Exact authoring reference kit
 
-Use the read-only **Pawn Action · Strict v6 authoring references** workflow
-when a local authoring environment cannot retrieve the original CDN bytes.
-It runs only for changes to its own workflow/exporter or manual requests,
-not on ordinary main pushes. The small review artifact contains the four
+Use the existing **Pawn Action · Godot / Web CI** workflow with the manual
+`strict_v6_authoring_reference` option, or an authoring PR branch beginning
+with `art/strict-v6-reference-`, when the local environment cannot recover
+the exact original CDN bytes. The kit is exported early in that CI job.
+Normal pushes and ordinary PRs do not download or upload these references.
+The usual game CI remains unchanged, including on manual runs.
+
+The small review artifact `strict-v6-authoring-reference` contains four
 original PNGs verified against the existing gate hashes, four lossless
 256px transparent stationary crouch crops and a provenance manifest.
 Use the crop as the visual source and the original atlas for the gate.
 No runtime asset, public URL or R2 object is modified. Do not commit the
 artifact or substitute a resized review montage for original bytes.
-
-For initial PR bootstrap or explicit authoring recovery, branches starting
-with `art/strict-v6-reference-` also export the kit early in the established
-Godot CI job. The gate is PR-only; no download or artifact upload occurs on
-normal main pushes. The separate manual workflow remains the lightweight
-entry point once registered on main.
