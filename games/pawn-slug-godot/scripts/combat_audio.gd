@@ -93,16 +93,16 @@ func _build_streams() -> void:
         var seed_offset := variant * 7919
         var detune := 1.0 + (float(variant) - 1.0) * 0.035
         _streams["weapon:pistol:%d" % variant] = _make_arcade_gunshot(
-            0.105, 320.0 * detune, 135.0, 0.95, 0.42, 0.16, 0.22, 101 + seed_offset
+            0.105, 320.0 * detune, 135.0, 0.95, 0.42, 0.16, 0.22, 101 + seed_offset, 1.65, 0.04
         )
         _streams["weapon:machinegun:%d" % variant] = _make_arcade_gunshot(
-            0.074, 245.0 * detune, 145.0, 0.85, 0.58, 0.14, 0.30, 211 + seed_offset
+            0.074, 245.0 * detune, 145.0, 0.85, 0.58, 0.14, 0.30, 211 + seed_offset, 1.55, 0.035
         )
         _streams["weapon:shotgun:%d" % variant] = _make_arcade_gunshot(
-            0.210, 165.0 * detune, 58.0, 1.05, 0.96, 0.42, 0.18, 307 + seed_offset
+            0.210, 165.0 * detune, 58.0, 1.05, 0.96, 0.42, 0.18, 307 + seed_offset, 1.35, 0.16
         )
         _streams["weapon:panzerfaust:%d" % variant] = _make_arcade_gunshot(
-            0.310, 108.0 * detune, 35.0, 0.52, 0.92, 0.70, 0.08, 401 + seed_offset
+            0.310, 108.0 * detune, 35.0, 0.52, 0.92, 0.70, 0.08, 401 + seed_offset, 1.25, 0.22
         )
     _streams["impact"] = _make_noise_tone(0.075, 980.0, 310.0, 0.72, 0.52, 503)
     # Material-specific, short deterministic transients. Metal rings, wood
@@ -113,7 +113,7 @@ func _build_streams() -> void:
     _streams["impact:concrete"] = _make_noise_tone(0.082, 880.0, 390.0, 0.88, 0.48, 523)
     _streams["impact:dust"] = _make_noise_tone(0.059, 390.0, 160.0, 0.94, 0.39, 541)
     _streams["impact:body"] = _make_noise_tone(0.091, 220.0, 72.0, 0.36, 0.58, 547)
-    _streams["explosion"] = _make_arcade_gunshot(0.540, 84.0, 25.0, 0.62, 1.05, 0.92, 0.0, 601)
+    _streams["explosion"] = _make_arcade_gunshot(0.540, 84.0, 25.0, 0.62, 1.05, 0.92, 0.0, 601, 1.35, 0.30)
     _streams["pickup"] = _make_chirp(0.180, 520.0, 980.0, 0.46)
     _streams["hurt"] = _make_noise_tone(0.130, 145.0, 72.0, 0.55, 0.58, 709)
     _streams["land"] = _make_noise_tone(0.085, 105.0, 48.0, 0.35, 0.48, 811)
@@ -127,6 +127,8 @@ func _make_arcade_gunshot(
     tail_gain: float,
     bolt_gain: float,
     seed: int,
+    drive: float,
+    reflection_gain: float,
 ) -> AudioStreamWAV:
     var sample_count := maxi(1, int(duration * float(SFX_MIX_RATE)))
     var data := PackedByteArray()
@@ -167,7 +169,17 @@ func _make_arcade_gunshot(
         var body := body_wave * body_env * body_gain
         var tail := (mid_noise * 0.85 + low_noise * 1.10 + high_noise * 0.12) * tail_env * tail_gain
         var bolt := (high_noise * 0.68 + mid_noise * 0.32) * bolt_env * bolt_gain
-        var raw := crack + body + tail + bolt
+        # Small, damped mechanical accent and two diffuse tail arrivals.
+        # Larger profiles get more space, without extra voices or buffers.
+        var bolt_ring := 0.0
+        if seconds >= bolt_time:
+            bolt_ring = sin(TAU * 1120.0 * (seconds - bolt_time)) * bolt_env * bolt_gain * 0.18
+        var reflection := 0.0
+        for arrival in [0.19, 0.37]:
+            var age := progress - float(arrival)
+            if age >= 0.0:
+                reflection += minf(age * 90.0, 1.0) * exp(-age * 15.0) * (mid_noise * 0.60 + low_noise * 1.35)
+        var raw := (crack + body + tail + bolt + bolt_ring + reflection * reflection_gain) * drive
 
         # Headroom without hard clipping and a short end fade to silence.
         var release := minf(1.0, float(sample_count - 1 - index) / 132.0)

@@ -69,8 +69,12 @@ func _initialize() -> void:
         audio.free()
         quit(1)
         return
+    if not _check_dense_mix(audio):
+        audio.free()
+        quit(1)
+        return
     audio.free()
-    print("OK impact surfaces, twelve distinct weapon variants, explosion, bounded PCM and nonrepeating selection")
+    print("OK impact surfaces, twelve distinct weapon variants, explosion, bounded PCM, nonrepeating selection and dense mix")
     quit(0)
 
 func _check_transient(stream: Variant, seen: Dictionary, key: String) -> bool:
@@ -93,4 +97,33 @@ func _check_transient(stream: Variant, seen: Dictionary, key: String) -> bool:
         push_error("Silent, clipped, delayed, abrupt-ended or duplicate combat WAV: " + key)
         return false
     seen[fingerprint] = true
+    return true
+
+# Representative deterministic overlap at nominal playback gain (no pitch
+# jitter): 24 automatic shots, eight surface impacts and two explosions.
+# This is a regression on the generated PCM, not a proof of every mixer state.
+func _check_dense_mix(audio: Node) -> bool:
+    var mixed := PackedFloat32Array()
+    mixed.resize(3 * CombatAudio.SFX_MIX_RATE)
+    var events := []
+    for shot in range(24):
+        events.append(["weapon:machinegun:%d" % (shot % 3), shot * 0.082])
+    var surfaces := ["metal", "concrete", "body"]
+    for hit in range(8):
+        events.append(["impact:" + surfaces[hit % 3], 0.025 + hit * 0.246])
+    events.append(["explosion", 0.35])
+    events.append(["explosion", 1.22])
+    var gain := db_to_linear(-3.0)
+    for event in events:
+        var pcm: PackedByteArray = audio._streams[event[0]].data
+        var start := roundi(float(event[1]) * CombatAudio.SFX_MIX_RATE)
+        for index in range(pcm.size() / 2):
+            mixed[start + index] += float(pcm.decode_s16(index * 2)) / 32768.0 * gain
+    var peak := 0.0
+    for sample in mixed:
+        peak = maxf(peak, absf(sample))
+    if peak < 0.35 or peak > 0.85:
+        push_error("Representative combat mix outside headroom budget: " + str(peak))
+        return false
+    print("COMBAT_AUDIO_DENSE_MIX peak=", peak)
     return true
