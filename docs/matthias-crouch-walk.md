@@ -82,9 +82,13 @@ route and a separately reviewed infrastructure binding. No credentials in
 Godot. Do not expose the bucket publicly or use it as an executable bucket.
 
 Only already admitted Strict v6 banks are eligible. Requests are bounded,
-asynchronous, non-blocking and attempted once per bank per actor. Missing,
+asynchronous, non-blocking and attempted once per bank per actor. Each newly
+admitted weapon bank warms its stride immediately; cached unequipped banks
+also warm in the background. No additional first-frame dependency. Missing,
 invalid, redirected or stale responses leave the base bank intact. The
-pinned overlay is appended to the existing SpriteFrames; the stationary
+pinned overlay is appended to the existing SpriteFrames. Successful admissions
+log the weapon; failed requests log HTTP/transport status or rejected strip,
+without credentials or response bodies. The stationary
 crouch and all other original actions remain unchanged. Candidate cadence
 is proportional to movement speed, up to 24 fps at the 0.30 crouch ratio.
 Historical banks and other origins are untouched. This is a staging-only
