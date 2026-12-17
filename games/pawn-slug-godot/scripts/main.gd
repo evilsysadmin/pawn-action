@@ -1794,11 +1794,15 @@ func _enemy_weapon_standoff(enemy: Dictionary, stats: Dictionary) -> float:
             standoff = 330.0
         "panzerfaust":
             standoff = 590.0
+    # Temporary squad pressure and LOS must not push an attacker inside
+    # the retreat threshold of its normal weapon range. Otherwise every
+    # support burst alternates advance/retreat against a stationary target.
+    var safe_approach_floor := standoff * SOLDIER_RETREAT_RATIO + SOLDIER_COMFORT_MARGIN
     if _enemy_under_local_suppression(enemy):
         standoff = maxf(145.0, standoff - SUPPRESSION_ASSAULT_STANDOFF_BONUS)
     if not _enemy_has_line_of_sight(enemy, stats):
         standoff = maxf(140.0, standoff - BLOCKED_LOS_PUSH_BONUS)
-    return standoff
+    return maxf(standoff, safe_approach_floor)
 
 func _enemy_has_line_of_sight(enemy: Dictionary, stats: Dictionary) -> bool:
     var origin := Vector2(
@@ -2034,6 +2038,14 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
     if not bool(enemy.get("on_ground", true)):
         move_direction = float(enemy.get("air_direction", move_direction))
         speed_scale = maxf(speed_scale, float(enemy.get("air_speed_scale", 1.0)))
+    elif intent == EnemyUtilityAI.INTENT_RETREAT:
+        # A defensive backstep must not turn into a long terrain jump, or
+        # walk off a ledge and start a fresh climb. Stop at safe cover.
+        if not _enemy_jump_blocker_ahead(enemy, move_direction).is_empty() or not _enemy_pit_ahead(enemy, move_direction).is_empty():
+            return 0.0
+        var next_x := float(enemy["x"]) + move_direction * speed * speed_scale * delta
+        if not _enemy_has_support(next_x, float(enemy.get("y", _floor_y))):
+            return 0.0
     elif _enemy_try_auto_jump(enemy, move_direction):
         speed_scale = maxf(speed_scale, float(enemy.get("air_speed_scale", 1.0)))
 
@@ -2132,7 +2144,13 @@ func _enemy_route_ladder_toward(enemy: Dictionary, target_foot_y: float) -> Dict
             if bottom_y <= current_y + ENEMY_TRAVERSAL_LADDER_THRESHOLD:
                 continue
 
-        var score := x_distance + absf(target_y - target_foot_y) * 0.35
+        # A ladder must make net vertical progress. A tall ladder that
+        # overshoots a nearby ledge sends the enemy back down immediately.
+        var current_gap := absf(current_y - target_foot_y)
+        var exit_gap := absf(target_y - target_foot_y)
+        if exit_gap >= current_gap - 8.0:
+            continue
+        var score := x_distance + exit_gap * 0.35
         if score >= best_score:
             continue
         best_score = score
@@ -2243,9 +2261,9 @@ func _enemy_jump_blocker_ahead(enemy: Dictionary, direction: float) -> Dictionar
     var nearest_distance := ENEMY_TRAVERSAL_LOOKAHEAD + 1.0
 
     var surfaces: Array[Rect2] = []
+    # Ordinary one-way platforms are landing/support surfaces, not walls.
+    # Upward routing through them belongs to explicit traversal routes.
     surfaces.append_array(_obstacles)
-    surfaces.append_array(_platforms)
-    surfaces.append_array(_dynamic_platform_rects())
     surfaces.append_array(_destructible_geometry_rects())
 
     for rect in surfaces:

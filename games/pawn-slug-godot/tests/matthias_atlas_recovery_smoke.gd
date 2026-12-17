@@ -216,6 +216,42 @@ func _run() -> void:
     MatthiasArt._v9_ready_by_weapon.erase("machinegun")
     MatthiasArt._full_body_y_by_weapon.erase("machinegun")
 
+    # Synthetic frames test runtime selection, not the artistic quality of a bank.
+    var stride = _new_probe()
+    var stride_frames := SpriteFrames.new()
+    stride_frames.remove_animation("default")
+    var tex := ImageTexture.create_from_image(image)
+    for action in ["idle", "crouch", "crouch_walk", "shoot_crouch"]:
+        stride_frames.add_animation(action)
+        stride_frames.set_animation_loop(action, action != "shoot_crouch")
+        stride_frames.set_animation_speed(action, 10.0)
+        for i in range(8):
+            stride_frames.add_frame(action, tex)
+    stride._body.sprite_frames = stride_frames
+    stride._body_ready = true
+    stride._using_full_atlas = true
+    for weapon in ["machinegun", "shotgun", "panzerfaust"]:
+        stride._weapon = weapon
+        stride._rendered_weapon = weapon
+        stride.set_aim_direction(Vector2.RIGHT)
+        stride.update_visual(0.016, 0.0, true, true, false, 0.0, 1.0, true)
+        _expect(stride._action == "shoot_crouch",
+            weapon + " stationary crouch fire keeps its authored row")
+        stride.update_visual(0.016, 0.35, true, true, false, 0.0, 1.0, false)
+        _expect(stride._action == "crouch_walk" and stride._one_shot_action.is_empty(),
+            weapon + " movement interrupts stationary crouch fire")
+        stride._body.set_frame_and_progress(4, 0.5)
+        for shot in range(3):
+            stride.update_visual(0.016, 0.35, true, true, false, 0.0, 1.0, true)
+            _expect(stride._body.animation == &"crouch_walk" and stride._body.frame == 4,
+                weapon + " repeated moving shots preserve the crouch stride")
+            _expect(stride._muzzle_remaining > 0.0,
+                weapon + " moving crouch fire still triggers procedural muzzle feedback")
+        stride.update_visual(0.016, 0.0, true, true, false, 0.0, 1.0, true)
+        _expect(stride._action == "shoot_crouch",
+            weapon + " stopping restores authored crouch fire")
+    stride.queue_free()
+
     # Do not leak synthetic assets or request objects into another test.
     art.queue_free()
     await process_frame

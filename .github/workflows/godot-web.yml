@@ -35,7 +35,7 @@ jobs:
   godot:
     name: Godot · gates, gameplay, 4 stages and Web export
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Python syntax and source contracts
@@ -113,6 +113,7 @@ jobs:
           godot="$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot"
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/player_runtime_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_traversal_plan_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_industrial_temporal_smoke.gd
           for stage in industrial_front_v1 harbor_raid_v1 alpine_fortress_v1 jungle_relay_v1; do
             PAWN_SLUG_STAGE="$stage" PAWN_ACTION_DEFEAT_FIXTURE="$RUNNER_TEMP/pawn-action-defeat.fixture" bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/mission_snapshot_smoke.gd
           done
@@ -183,7 +184,8 @@ jobs:
           key: pawn-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('e2e/package-lock.json') }}
       - name: Capture real Pawn Action gameplay and mobile input in Chromium
         shell: bash
-        timeout-minutes: 12
+        # Keep all browser assertions; slow software rendering can exceed 12 minutes.
+        timeout-minutes: 16
         run: |
           set -euo pipefail
           node --test tests/test_pawn_action_legacy_smg_fire_probe.mjs tests/test_pawn_action_boot_diagnostics.mjs tests/test_pawn_action_screencast_frames.mjs
