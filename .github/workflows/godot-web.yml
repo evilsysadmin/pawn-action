@@ -39,6 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m compileall -q scripts
+          bash scripts/godot_checked.sh --self-test
           python3 -S scripts/pawn_slug_godot_2d_gate.py self-test
           python3 -S scripts/pawn_slug_godot_2d_gate.py
           python3 -S scripts/pawn_slug_enemy_roster_gate.py self-test
@@ -84,35 +85,34 @@ jobs:
         run: |
           set -euo pipefail
           godot="$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot"
-          "$godot" --headless --path games/pawn-slug-godot --editor --quit 2>&1 | tee "$RUNNER_TEMP/godot-parse.log"
-          ! grep -Eq 'SCRIPT ERROR:|ERROR: Failed to load script|Parse Error:' "$RUNNER_TEMP/godot-parse.log"
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --editor --quit
       - name: Player mechanics and enemy atlas smoke
         shell: bash
         run: |
           set -euo pipefail
           godot="$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot"
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/player_runtime_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/player_runtime_smoke.gd
           for stage in industrial_front_v1 harbor_raid_v1 alpine_fortress_v1 jungle_relay_v1; do
-            PAWN_SLUG_STAGE="$stage" PAWN_ACTION_DEFEAT_FIXTURE="$RUNNER_TEMP/pawn-action-defeat.fixture" "$godot" --headless --path games/pawn-slug-godot --script res://tests/mission_snapshot_smoke.gd
+            PAWN_SLUG_STAGE="$stage" PAWN_ACTION_DEFEAT_FIXTURE="$RUNNER_TEMP/pawn-action-defeat.fixture" bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/mission_snapshot_smoke.gd
           done
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_atlas_recovery_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_initial_v4_atlas_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_feedback_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_ambient_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_material_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/explosion_visual_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/impact_visual_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/boss_damage_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/casing_visual_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/muzzle_visual_smoke.gd
-          "$godot" --headless --path games/pawn-slug-godot --script res://tests/front_menu_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_atlas_recovery_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_initial_v4_atlas_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_feedback_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_ambient_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_material_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/explosion_visual_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/impact_visual_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/boss_damage_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/casing_visual_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/muzzle_visual_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/front_menu_smoke.gd
       - name: All four campaign stages remain traversable
         shell: bash
         run: |
           set -euo pipefail
           godot="$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot"
           for stage in industrial_front_v1 harbor_raid_v1 alpine_fortress_v1 jungle_relay_v1; do
-            PAWN_SLUG_STAGE="$stage" timeout 300 "$godot" --headless --fixed-fps 60               --path games/pawn-slug-godot --script res://tests/traversal_audit.gd
+            PAWN_SLUG_STAGE="$stage" bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" timeout 300 "$godot" --headless --fixed-fps 60               --path games/pawn-slug-godot --script res://tests/traversal_audit.gd
           done
       - name: Restore pinned Godot templates archive
         uses: actions/cache@v4
@@ -141,9 +141,8 @@ jobs:
           set -euo pipefail
           mkdir -p games/pawn-slug-godot/build/web
           pushd games/pawn-slug-godot >/dev/null
-          "$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot" --headless --export-release Web build/web/index.html 2>&1 | tee "$RUNNER_TEMP/godot-export.log"
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot" --headless --export-release Web build/web/index.html
           popd >/dev/null
-          ! grep -Eq 'SCRIPT ERROR:|ERROR: Failed to load script|Parse Error:' "$RUNNER_TEMP/godot-export.log"
           for name in index.html index.js index.wasm index.pck; do
             test -s "games/pawn-slug-godot/build/web/$name"
           done
@@ -199,7 +198,7 @@ jobs:
           godot="$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot"
           # Playwright's Chromium dependencies already include Xvfb.
           PAWN_ACTION_MENU_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" \
-            LIBGL_ALWAYS_SOFTWARE=1 timeout 150 xvfb-run -a -s '-screen 0 1280x720x24' \
+            LIBGL_ALWAYS_SOFTWARE=1 bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" timeout 150 xvfb-run -a -s '-screen 0 1280x720x24' \
               "$godot" --path games/pawn-slug-godot --resolution 1280x720 --script res://tests/front_menu_smoke.gd
           for name in native-front-menu native-stage-selection native-game-over native-menu-after-defeat; do
             test -s "visual-evidence/$name.png"
@@ -212,7 +211,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/visual-evidence"
           godot="$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot"
           PAWN_ACTION_BOSS_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" \
-            LIBGL_ALWAYS_SOFTWARE=1 timeout 45 xvfb-run -a -s '-screen 0 1280x720x24' \
+            LIBGL_ALWAYS_SOFTWARE=1 bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" timeout 45 xvfb-run -a -s '-screen 0 1280x720x24' \
               "$godot" --path games/pawn-slug-godot --resolution 1280x720 --script res://tests/boss_damage_smoke.gd
           test -s visual-evidence/native-panzer-rook-damage.png
       - name: Capture actual enemy impact and fall stages in Godot
@@ -223,7 +222,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/visual-evidence"
           godot="$GITHUB_WORKSPACE/.godot-ci/$GODOT_VERSION/godot"
           PAWN_ACTION_ENEMY_CAPTURE_DIR="$GITHUB_WORKSPACE/visual-evidence" \
-            LIBGL_ALWAYS_SOFTWARE=1 timeout 45 xvfb-run -a -s '-screen 0 1280x720x24' \
+            LIBGL_ALWAYS_SOFTWARE=1 bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" timeout 45 xvfb-run -a -s '-screen 0 1280x720x24' \
               "$godot" --path games/pawn-slug-godot --resolution 1280x720 --script res://tests/enemy_feedback_smoke.gd
           test -s visual-evidence/native-enemy-impact.png
           test -s visual-evidence/native-enemy-fall.png

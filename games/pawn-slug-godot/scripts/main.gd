@@ -4,6 +4,7 @@ const EnemyVisual := preload("res://scripts/enemy_visual.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
 const BossVisual := preload("res://scripts/boss_visual.gd")
 const ExplosionVisual := preload("res://scripts/explosion_visual.gd")
+const PickupVisual := preload("res://scripts/pickup_visual.gd")
 const ImpactVisual := preload("res://scripts/impact_visual.gd")
 const CasingVisual := preload("res://scripts/casing_visual.gd")
 const MuzzleVisual := preload("res://scripts/muzzle_visual.gd")
@@ -2765,6 +2766,16 @@ func _update_enemy_projectiles(delta: float) -> void:
         ):
             enemy_projectiles.remove_at(index)
 
+func _pickup_quantity(kind: String) -> int:
+    match kind:
+        "grenade":
+            return int(player.grenades)
+        "medkit":
+            return int(player.hp)
+        _:
+            var slot: Dictionary = player.arsenal.get(kind, {})
+            return maxi(0, int(slot.get("ammo", 0)))
+
 func _update_pickups() -> void:
     if player.dead or player.is_game_over:
         return
@@ -2778,6 +2789,7 @@ func _update_pickups() -> void:
             continue
 
         var kind := String(pickup["type"])
+        var before := _pickup_quantity(kind)
         var taken_now := false
         match kind:
             "grenade":
@@ -2793,6 +2805,9 @@ func _update_pickups() -> void:
         pickup["taken"] = true
         pickups[index] = pickup
         combat_audio.play_pickup()
+        var hud = get_node_or_null("HUD")
+        if hud != null:
+            hud.show_pickup(kind, maxi(0, _pickup_quantity(kind) - before))
         _notify_parent("%s-pickup" % ("weapon" if kind in ["machinegun", "shotgun", "panzerfaust"] else kind))
 
 func _enforce_boss_arena() -> void:
@@ -2978,27 +2993,7 @@ func _draw_pickups() -> void:
             continue
         var position := Vector2(float(pickup["x"]), float(pickup.get("y", _floor_y - 44.0)))
         var kind := String(pickup["type"])
-        draw_circle(position, 30.0, Color(0.78, 0.61, 0.25, 0.12))
-        draw_rect(Rect2(position - Vector2(25.0, 18.0), Vector2(50.0, 36.0)), Color("4b4a3f"), true)
-        draw_rect(Rect2(position - Vector2(25.0, 18.0), Vector2(50.0, 36.0)), Color("c5a45c"), false, 2.0)
-        match kind:
-            "machinegun":
-                draw_line(position + Vector2(-18.0, 0.0), position + Vector2(19.0, 0.0), Color("d6d9da"), 6.0)
-                draw_line(position + Vector2(5.0, 0.0), position + Vector2(11.0, 11.0), Color("8d6a42"), 5.0)
-            "shotgun":
-                draw_line(position + Vector2(-18.0, -3.0), position + Vector2(18.0, -3.0), Color("d6d9da"), 5.0)
-                draw_line(position + Vector2(-18.0, 4.0), position + Vector2(18.0, 4.0), Color("aa7444"), 5.0)
-            "panzerfaust":
-                draw_line(position + Vector2(-18.0, 0.0), position + Vector2(17.0, 0.0), Color("8e927d"), 9.0)
-                draw_circle(position + Vector2(18.0, 0.0), 7.0, Color("b7a05f"))
-            "grenade":
-                draw_circle(position, 11.0, Color("536049"))
-                draw_rect(Rect2(position + Vector2(-4.0, -18.0), Vector2(8.0, 8.0)), Color("b6a36a"), true)
-                draw_arc(position + Vector2(7.0, -15.0), 7.0, -PI * 0.85, PI * 0.15, 12, Color("d4c083"), 3.0)
-            "medkit":
-                draw_rect(Rect2(position - Vector2(17.0, 13.0), Vector2(34.0, 26.0)), Color("d8d7cf"), true)
-                draw_rect(Rect2(position - Vector2(4.0, 11.0), Vector2(8.0, 22.0)), Color("b94e43"), true)
-                draw_rect(Rect2(position - Vector2(11.0, 4.0), Vector2(22.0, 8.0)), Color("b94e43"), true)
+        PickupVisual.draw_effect(self, position, kind)
 
 func _draw_grenades() -> void:
     for grenade in thrown_grenades:

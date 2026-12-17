@@ -304,6 +304,8 @@ const pickupEvents = await page.evaluate(() => window.__pawnSlugCaptureEvents);
 if (!pickupEvents.includes('weapon-pickup')) {
   throw new Error('Matched Pawn Action SMG did not emit real weapon-pickup');
 }
+// Capture the transient HUD gain before the subsequent firing probe.
+await capture('56-smg-pickup-notice');
 let matchedFired = false;
 for (let attempt = 0; attempt < 24 && !matchedFired; attempt += 1) {
   const before = await page.evaluate(() => window.__pawnSlugCaptureEvents.filter(
