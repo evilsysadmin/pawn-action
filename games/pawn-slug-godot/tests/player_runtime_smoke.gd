@@ -1261,27 +1261,46 @@ func _run() -> void:
             side, final_gap, reversals, knight_moving_ticks, airborne_ticks])
         knight_visual.free()
 
-    # A committed advance can still trigger the knight's distinctive leap,
-    # and physical air travel continues even if the tactical intent changes.
-    var leap_knight := enemy_probe._enemy_from_spawn(
-        {"type": "knight", "x": 720.0, "y": 610.0}, 0, "knight-leap")
-    leap_knight["alerted"] = true
-    leap_knight["ai_intent"] = EnemyUtilityAI.INTENT_ADVANCE
-    leap_knight["ai_target_x"] = 1000.0
-    leap_knight["ai_target_foot_y"] = 610.0
-    leap_knight["leap_cooldown"] = 0.0
-    var knight_stats: Dictionary = enemy_probe.ENEMY_TYPES["knight"]
-    enemy_probe._update_soldier_movement(leap_knight, knight_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
-    _expect(not bool(leap_knight["on_ground"]) and float(leap_knight["vy"]) < 0.0,
-        "purposeful knight advance retains its distinctive leap")
-    leap_knight["ai_intent"] = EnemyUtilityAI.INTENT_HOLD
-    for tick in range(90):
-        if bool(leap_knight["on_ground"]):
+    # Retain legacy type IDs and tolerate the obsolete cooldown on restored
+    # enemies. No combat leap should occur on clear terrain, even when it
+    # would have been eligible under the old special-move rule.
+    var assault_soldier := enemy_probe._enemy_from_spawn(
+        {"type": "knight", "x": 720.0, "y": 610.0}, 0, "assault-advance")
+    _expect(not assault_soldier.has("leap_cooldown"), "new soldiers have no chess leap timer")
+    assault_soldier["alerted"] = true
+    assault_soldier["ai_intent"] = EnemyUtilityAI.INTENT_ADVANCE
+    assault_soldier["ai_target_x"] = 1000.0
+    assault_soldier["ai_target_foot_y"] = 610.0
+    assault_soldier["leap_cooldown"] = 0.0
+    var assault_stats: Dictionary = enemy_probe.ENEMY_TYPES["knight"]
+    for tick in range(120):
+        enemy_probe._update_soldier_movement(assault_soldier, assault_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
+        enemy_probe._update_enemy_vertical(assault_soldier, 1.0 / 60.0)
+        _expect(bool(assault_soldier["on_ground"]) and absf(float(assault_soldier["y"]) - 610.0) <= EPSILON,
+            "clear-floor advance never triggers a special leap")
+    _expect(float(assault_soldier["x"]) > 720.0 and absf(float(assault_soldier["x"]) - 775.0) <= 2.0,
+        "assault soldier advances to its firing distance rather than charging through the target")
+
+    # Ordinary obstacle traversal still works for the legacy assault class.
+    assault_soldier["x"] = 720.0
+    enemy_probe._obstacles.append(Rect2(805.0, 550.0, 80.0, 60.0))
+    assault_soldier["ai_intent"] = EnemyUtilityAI.INTENT_TRAVERSE
+    enemy_probe._update_soldier_movement(assault_soldier, assault_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
+    _expect(not bool(assault_soldier["on_ground"]) and float(assault_soldier["vy"]) < 0.0,
+        "assault soldier still jumps for actual terrain")
+    var terrain_vy := float(assault_soldier["vy"])
+    enemy_probe._update_enemy_vertical(assault_soldier, 1.0 / 60.0)
+    _expect(absf(float(assault_soldier["vy"]) - terrain_vy - enemy_probe.ENEMY_TRAVERSAL_GRAVITY / 60.0) <= EPSILON,
+        "all mobile soldiers use shared traversal gravity")
+    assault_soldier["ai_intent"] = EnemyUtilityAI.INTENT_HOLD
+    for tick in range(120):
+        if bool(assault_soldier["on_ground"]):
             break
-        enemy_probe._update_soldier_movement(leap_knight, knight_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
-        enemy_probe._update_enemy_vertical(leap_knight, 1.0 / 60.0)
-    _expect(bool(leap_knight["on_ground"]) and float(leap_knight["x"]) > 720.0 and float(leap_knight["x"]) < 856.0,
-        "committed knight leap lands before the retreat band")
+        enemy_probe._update_soldier_movement(assault_soldier, assault_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
+        enemy_probe._update_enemy_vertical(assault_soldier, 1.0 / 60.0)
+    _expect(bool(assault_soldier["on_ground"]) and float(assault_soldier["x"]) > 805.0,
+        "ordinary traversal completes despite a changed intent")
+    enemy_probe._obstacles.clear()
 
     enemy_probe.free()
 
