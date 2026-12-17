@@ -444,6 +444,7 @@
         prefersReducedMotion: () => Boolean(
           window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
         ),
+        currentOrigin: () => window.location.origin,
         selectedStage: () => new URLSearchParams(window.location.search).get('stage') || '',
         visualProbeX: () => typeof window.__pawnSlugVisualProbeX === 'number'
           ? window.__pawnSlugVisualProbeX : null,
