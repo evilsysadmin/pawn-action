@@ -178,10 +178,11 @@ func _self_test() -> void:
     if candidate._crouch_preview_url("pistol", "https://example.com") != "" or candidate._crouch_preview_url("../pistol", Art.CROUCH_PREVIEW_ORIGIN) != "":
         _fail("Preview URL escaped exact origin/weapon allowlist")
         return
-    var expected_url := Art.CROUCH_PREVIEW_ORIGIN + "/art/matthias/crouch-walk-v6/pistol/" + String(CANDIDATE_SHA["pistol"]) + ".png"
-    if candidate._crouch_preview_url("pistol", Art.CROUCH_PREVIEW_ORIGIN) != expected_url:
-        _fail("Preview route differs from pinned candidate")
-        return
+    for weapon in CANDIDATE_SHA:
+        var expected_url := Art.CROUCH_PREVIEW_ORIGIN + "/art/matthias/crouch-walk-v6/" + String(weapon) + ".png"
+        if candidate._crouch_preview_url(weapon, Art.CROUCH_PREVIEW_ORIGIN) != expected_url or Art.CROUCH_PREVIEW_SHA.get(weapon) != CANDIDATE_SHA[weapon]:
+            _fail("Preview route or digest differs from pinned candidate: " + String(weapon))
+            return
     var base_frames: SpriteFrames = baseline._body.sprite_frames
     Art._full_frames_by_weapon["pistol"] = base_frames
     Art._v6_sha_by_weapon["pistol"] = REFERENCE_SHA["pistol"]
