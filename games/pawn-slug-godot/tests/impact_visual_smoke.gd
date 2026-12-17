@@ -20,6 +20,16 @@ func _initialize() -> void:
             push_error("Unexpected impact material: " + str(item))
             quit(1)
             return
+    # Player-relative gain is continuous, bounded and leaves near-field V2 intact.
+    var distances := [-20.0, 0.0, 240.0, 840.0, 1440.0, 3000.0, INF, NAN]
+    var impacts := [0.0, 0.0, 0.0, -8.0, -16.0, -16.0, -16.0, -16.0]
+    var explosions := [0.0, 0.0, 0.0, -5.0, -10.0, -10.0, -10.0, -10.0]
+    for i in range(distances.size()):
+        if not is_equal_approx(CombatAudio.distance_gain_db(distances[i]), impacts[i]) or not is_equal_approx(CombatAudio.distance_gain_db(distances[i], true), explosions[i]):
+            push_error("Unexpected positional combat gain: " + str(distances[i]))
+            quit(1)
+            return
+    print("OK player-relative impact and explosion gain")
     # Build actual production WAV streams without starting the ambient loop.
     var audio := CombatAudio.new()
     audio._build_streams()

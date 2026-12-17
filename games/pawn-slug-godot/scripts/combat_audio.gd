@@ -56,11 +56,19 @@ static func impact_sound_key(surface: String) -> String:
         _:
             return "impact"
 
-func play_impact(hostile: bool = false, surface: String = "neutral") -> void:
-    _play(impact_sound_key(surface), -6.0 if hostile else -3.0)
+# Listener is the player, not the camera (camera shake/zoom must not alter gain).
+# Preserve near-field V2 gain and give large explosions a longer audible reach.
+static func distance_gain_db(distance_px: float, explosion: bool = false) -> float:
+    if not is_finite(distance_px):
+        return -10.0 if explosion else -16.0
+    var fade := smoothstep(240.0, 1440.0, maxf(0.0, distance_px))
+    return fade * (-10.0 if explosion else -16.0)
 
-func play_explosion() -> void:
-    _play("explosion", -3.0, 0.02)
+func play_impact(hostile: bool = false, surface: String = "neutral", distance_px: float = 0.0) -> void:
+    _play(impact_sound_key(surface), (-6.0 if hostile else -3.0) + distance_gain_db(distance_px))
+
+func play_explosion(distance_px: float = 0.0) -> void:
+    _play("explosion", -3.0 + distance_gain_db(distance_px, true), 0.02)
 
 func play_pickup() -> void:
     _play("pickup", -4.0)
