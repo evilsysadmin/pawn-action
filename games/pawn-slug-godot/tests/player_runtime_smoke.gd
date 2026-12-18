@@ -4,6 +4,7 @@ const PlayerProbe := preload("res://tests/player_probe.gd")
 const TouchControls := preload("res://scripts/touch_controls.gd")
 const MainRuntime := preload("res://scripts/main.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
+const EnemySkill := preload("res://scripts/enemy_skill.gd")
 const TraversalManager := preload("res://scripts/traversal_manager.gd")
 const EPSILON := 0.01
 
@@ -732,6 +733,23 @@ func _run() -> void:
     _expect(EnemyUtilityAI.direction_to_target(-30.0) == -1.0, "target outside deadband to left")
     _expect(EnemyUtilityAI.direction_to_target(30.0) == 1.0, "target outside deadband to right")
 
+    # Rank is stable across movement, weapon and archetype changes.
+    var recruit := {"id": "base-pawn-0", "type": "pawn", "spawn_x": 160.0, "x": 160.0, "weapon": "pistol"}
+    var elite := {"id": "base-pawn-12", "type": "pawn", "spawn_x": 4600.0, "x": 4600.0, "weapon": "pistol"}
+    _expect(EnemySkill.rank_name(EnemySkill.rank_index(recruit, 110.0, 5050.0)) == "raso", "opening rank is recruit")
+    _expect(EnemySkill.rank_name(EnemySkill.rank_index(elite, 110.0, 5050.0)) == "elite", "late experienced pawn can be elite")
+    var veteran := elite.duplicate(true)
+    veteran["id"] = "base-pawn-13"
+    _expect(EnemySkill.rank_name(EnemySkill.rank_index(veteran, 110.0, 5050.0)) == "veterano", "late roster retains mixed ranks")
+    elite["x"] = 200.0
+    elite["weapon"] = "machinegun"
+    elite["type"] = "scout"
+    _expect(EnemySkill.rank_index(elite, 110.0, 5050.0) == 4, "rank independent of position, weapon and archetype")
+    for rank in range(1, 5):
+        _expect(EnemySkill.memory_seconds(rank, 1.6) > EnemySkill.memory_seconds(rank - 1, 1.6), "experienced units retain contact longer")
+    _expect(EnemySkill.ladder_cost(0, 100.0, 0.0, 500.0) < EnemySkill.ladder_cost(0, 180.0, 0.0, 80.0), "recruit favors nearby ladder")
+    _expect(EnemySkill.ladder_cost(4, 100.0, 0.0, 500.0) > EnemySkill.ladder_cost(4, 180.0, 0.0, 80.0), "elite weighs tactical exit near last contact")
+
     # Enemy traversal probe: mobile enemies should read authored geometry
     # instead of freezing below platforms or phasing through crates/pits.
     var enemy_probe = MainRuntime.new()
@@ -1022,6 +1040,30 @@ func _run() -> void:
     _expect(String(committed_climber["traversal_mode"]) == "ground", "climber completes ladder despite changing intentions")
     _expect(absf(float(committed_climber["y"]) - 456.0) <= EPSILON, "climber reaches authored landing height")
 
+    # Real route selector chooses between equal-height authored ladders
+    # based on rank and remembered target, not on the hidden player's X.
+    var original_ladders: Array = enemy_probe._stage_manifest["ladders"].duplicate(true)
+    enemy_probe._stage_manifest["ladders"] = [
+        {"x": 150.0, "top_y": 456.0, "bottom_y": 610.0, "w": 30.0, "exit_dir": 1.0},
+        {"x": 500.0, "top_y": 456.0, "bottom_y": 610.0, "w": 30.0, "exit_dir": 1.0},
+    ]
+    var rank_probe := ladder_enemy.duplicate(true)
+    rank_probe["id"] = "base-commando-0"
+    rank_probe["spawn_x"] = 160.0
+    rank_probe["ai_target_x"] = 580.0
+    var recruit_route: Dictionary = enemy_probe._enemy_route_ladder_toward(rank_probe, 456.0)
+    _expect(float(recruit_route.get("x", -1.0)) == 150.0, "recruit selects nearest useful ladder")
+    rank_probe["spawn_x"] = 4600.0
+    var elite_route: Dictionary = enemy_probe._enemy_route_ladder_toward(rank_probe, 456.0)
+    _expect(float(elite_route.get("x", -1.0)) == 500.0, "elite selects useful exit toward last-known target")
+    # Even an elite cannot rank a ladder which makes no vertical progress.
+    enemy_probe._stage_manifest["ladders"] = [
+        {"x": 500.0, "top_y": 300.0, "bottom_y": 610.0, "w": 30.0, "exit_dir": 1.0},
+    ]
+    _expect(enemy_probe._enemy_route_ladder_toward(rank_probe, 520.0).is_empty(),
+        "rank cannot bypass the net vertical progress gate")
+    enemy_probe._stage_manifest["ladders"] = original_ladders
+
     var route_ladder := enemy_probe._enemy_route_ladder_toward(ladder_enemy, 456.0)
     _expect(not route_ladder.is_empty(), "enemigo móvil encuentra escalera que conecta su nivel con Matthias")
     if not route_ladder.is_empty():
@@ -1134,6 +1176,52 @@ func _run() -> void:
     enemy_probe._enemy_suppression_origin_x = -INF
     enemy_probe.enemies.clear()
     enemy_probe.enemy_visuals.clear()
+
+    # A proximity alert behind solid cover must not invent a contact.
+    # The real visual adapter must face heard/seen intel, not live hidden X.
+    group_target.position = Vector2(700.0, 568.0)
+    enemy_probe._obstacles.append(Rect2(800.0, 400.0, 50.0, 210.0))
+    var perception_enemy := {
+        "id": "perception-pawn", "type": "pawn", "role": "assaulter",
+        "x": 900.0, "spawn_x": 900.0, "y": 610.0,
+        "hp": 34, "max_hp": 34, "alerted": false, "reaction": 0.0,
+        "ai_memory_remaining": 0.0, "ai_visible": false,
+        "ai_last_target_x": 900.0, "ai_last_target_foot_y": 610.0,
+    }
+    var perception_stats: Dictionary = enemy_probe.ENEMY_TYPES["pawn"]
+    _expect(not enemy_probe._enemy_has_line_of_sight(perception_enemy, perception_stats),
+        "perception probe starts behind solid cover")
+    _expect(enemy_probe._enemy_engaged(perception_enemy, 200.0), "nearby threat wakes the soldier")
+    _expect(float(perception_enemy["ai_memory_remaining"]) == 0.0
+        and float(perception_enemy["ai_last_target_x"]) == 900.0,
+        "proximity without LOS does not invent hidden target coordinates")
+    var perception_visual := EnemyVisualProbe.new()
+    enemy_probe.add_child(perception_visual)
+    enemy_probe.enemy_visuals["perception-pawn"] = perception_visual
+    enemy_probe._sync_enemy_visual(perception_enemy, 0.0)
+    _expect(perception_visual._facing_sign == 1.0, "unknown contact preserves facing")
+    enemy_probe.enemies.append(perception_enemy)
+    enemy_probe._alert_enemies(1100.0, 600.0)
+    enemy_probe._sync_enemy_visual(perception_enemy, 0.0)
+    _expect(float(perception_enemy["ai_last_target_x"]) == 1100.0
+        and perception_visual._facing_sign == 1.0, "orientation follows heard contact, not hidden player")
+    enemy_probe._obstacles.clear()
+    enemy_probe._update_enemy_ai_plan(perception_enemy, perception_stats, 270.0, 0.05)
+    enemy_probe._sync_enemy_visual(perception_enemy, 0.0)
+    _expect(bool(perception_enemy["ai_visible"]) and perception_visual._facing_sign == -1.0,
+        "visible reacquisition turns soldier toward actual contact")
+    group_target.position = Vector2(1100.0, 568.0)
+    enemy_probe._obstacles.append(Rect2(950.0, 400.0, 50.0, 210.0))
+    enemy_probe._update_enemy_ai_plan(perception_enemy, perception_stats, 270.0, 10.0)
+    enemy_probe._sync_enemy_visual(perception_enemy, 0.0)
+    _expect(not bool(perception_enemy["ai_visible"]) and float(perception_enemy["ai_memory_remaining"]) == 0.0
+        and perception_visual._facing_sign == -1.0 and perception_visual.facing_changes == 1,
+        "expired contact does not cause a second flip toward hidden player")
+    enemy_probe._obstacles.clear()
+    enemy_probe.enemies.clear()
+    enemy_probe.enemy_visuals.clear()
+    perception_visual.free()
+    group_target.position = Vector2(1000.0, 568.0)
 
     var group_specs := [
         {"id": "group-near-left", "type": "pawn", "x": 940.0},
