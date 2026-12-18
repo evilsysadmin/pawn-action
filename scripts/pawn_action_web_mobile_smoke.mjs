@@ -1,5 +1,10 @@
 import { createRequire } from 'node:module';
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:https';
+import { execFileSync } from 'node:child_process';
+import { X509Certificate, createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const requireFromE2e = createRequire(new URL('../e2e/package.json', import.meta.url));
 const { chromium } = requireFromE2e('playwright');
@@ -255,37 +260,95 @@ async function assertProtectedCrouchRequests() {
   const weapons = ['pistol', 'machinegun', 'shotgun', 'panzerfaust'];
   const paths = weapons.map(w => '/art/matthias/crouch-walk-v6/' + w + '.png');
   const target = new URL(local.pathname + '?stage=industrial_front_v1', origin);
-  const isolated = await browser.newContext({ viewport: {width: 1280, height: 720}, serviceWorkers: 'block' });
+  if (local.protocol !== 'http:' || local.hostname !== '127.0.0.1') {
+    throw new Error('Protected crouch fixture requires a local HTTP export');
+  }
+  const fixtureDir = await mkdtemp(join(tmpdir(), 'pawn-crouch-ci-'));
+  let fixture, isolatedBrowser;
   const requested = new Set();
   const cookieSeen = new Set();
   const failed = new Set();
   const errors = [];
   try {
-    // A non-secret sentinel verifies same-origin cookie transport without
-    // using or accessing any real account session.
-    await isolated.addCookies([{ name: 'pawn_crouch_ci', value: 'fixture', url: origin, secure: true, httpOnly: true, sameSite: 'Strict' }]);
-    await isolated.route(origin + '/**', async route => {
-      const request = route.request();
-      const url = new URL(request.url());
-      if (paths.includes(url.pathname) && !url.search && request.method() === 'GET') {
-        requested.add(url.pathname);
-        const headers = await request.allHeaders();
-        if ((headers.cookie || '').split(';').some(v => v.trim() === 'pawn_crouch_ci=fixture')) cookieSeen.add(url.pathname);
-        // Deliberately unavailable: no synthetic art may pass pinned SHA admission.
-        return route.fulfill({status: 401, contentType: 'application/json', body: '{"error":"authentication_required"}'});
+    // Playwright routing does not cover every Chromium subsystem (notably
+    // AudioWorklet). Resolve the production-shaped hostname to a private
+    // loopback TLS server in a separate browser process, and fail other DNS
+    // lookups. Trust only the ephemeral fixture certificate, never staging.
+    const host = new URL(origin).hostname;
+    const keyPath = join(fixtureDir, 'key.pem');
+    const certPath = join(fixtureDir, 'cert.pem');
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-days', '1', '-subj', '/CN=' + host, '-addext', 'subjectAltName=DNS:' + host,
+      '-keyout', keyPath, '-out', certPath], {stdio: 'ignore'});
+    const cert = await readFile(certPath);
+    const pin = createHash('sha256').update(new X509Certificate(cert).publicKey.export({
+      type: 'spki', format: 'der',
+    })).digest('base64');
+    fixture = createServer({key: await readFile(keyPath), cert}, async (req, res) => {
+      try {
+        if (req.headers.host !== host || !req.url?.startsWith('/') ||
+            req.url.startsWith('//')) {
+          res.writeHead(400).end();
+          return;
+        }
+        const url = new URL(req.url, origin);
+        if (url.origin !== origin) {
+          res.writeHead(400).end();
+          return;
+        }
+        if (paths.includes(url.pathname) && !url.search && req.method === 'GET') {
+          requested.add(url.pathname);
+          if ((req.headers.cookie || '').split(';').some(v => v.trim() === 'pawn_crouch_ci=fixture')) {
+            cookieSeen.add(url.pathname);
+          }
+          res.writeHead(401, {'content-type': 'application/json'}).end('{"error":"authentication_required"}');
+          return;
+        }
+        if (url.pathname.startsWith('/art/')) {
+          res.writeHead(404).end();
+          return;
+        }
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405).end();
+          return;
+        }
+        // Only local CI output; no cookies, credentials or other request
+        // headers forwarded, and no redirect may escape the loopback export.
+        const source = new URL(local.origin);
+        source.pathname = url.pathname;
+        source.search = url.search;
+        const response = await fetch(source.href, {method: req.method, redirect: 'manual'});
+        if (response.status >= 300 && response.status < 400) {
+          throw new Error('Unexpected local export redirect: ' + url.pathname);
+        }
+        const headers = {};
+        for (const name of ['content-type', 'cross-origin-opener-policy',
+          'cross-origin-embedder-policy', 'cross-origin-resource-policy']) {
+          if (response.headers.has(name)) headers[name] = response.headers.get(name);
+        }
+        if (url.pathname === local.pathname) headers['content-security-policy'] = protectedCsp;
+        const body = Buffer.from(await response.arrayBuffer());
+        res.writeHead(response.status, headers).end(body);
+      } catch (error) {
+        errors.push('Local fixture: ' + String(error));
+        if (!res.headersSent) res.writeHead(502);
+        res.end();
       }
-      if (url.pathname.startsWith('/art/')) return route.fulfill({status: 404, body: ''});
-      // Every staging request is served from the local CI export, never
-      // forwarded to the real protected host. No cookies are forwarded.
-      if (request.method() !== 'GET' && request.method() !== 'HEAD') return route.fulfill({status: 405, body: ''});
-      const source = new URL(local.origin);
-      source.pathname = url.pathname;
-      source.search = url.search;
-      const response = await isolated.request.fetch(source.href, {method: request.method(), maxRedirects: 0});
-      const headers = response.headers();
-      if (request.resourceType() === 'document') headers['content-security-policy'] = protectedCsp;
-      return route.fulfill({response, headers});
     });
+    await new Promise((resolve, reject) => {
+      fixture.once('error', reject);
+      fixture.listen(0, '127.0.0.1', resolve);
+    });
+    isolatedBrowser = await chromium.launch({headless: true, args: [
+      '--no-proxy-server',
+      '--host-resolver-rules=MAP ' + host + ' 127.0.0.1:' + fixture.address().port + ', MAP * ~NOTFOUND',
+      '--ignore-certificate-errors-spki-list=' + pin,
+    ]});
+    const isolated = await isolatedBrowser.newContext({
+      viewport: {width: 1280, height: 720}, serviceWorkers: 'block',
+    });
+    // Non-secret sentinel only, scoped to this disposable context.
+    await isolated.addCookies([{ name: 'pawn_crouch_ci', value: 'fixture', url: origin, secure: true, httpOnly: true, sameSite: 'Strict' }]);
     const run = await isolated.newPage();
     await run.addInitScript(() => {
       window.__crouchCiEvents = [];
@@ -305,6 +368,7 @@ async function assertProtectedCrouchRequests() {
     });
     const responses = paths.map(p => run.waitForResponse(r => r.url() === origin + p && r.status() === 401, {timeout: 120000}));
     await Promise.all([run.goto(target.href, {waitUntil:'domcontentloaded', timeout:45000}), ...responses]);
+    await run.waitForSelector('canvas.is-ready', {state:'visible', timeout:60000});
     await run.waitForFunction(() => window.__crouchCiEvents.includes('ready'), null, {timeout:60000});
     // Wait for Godot's HTTPRequest completion callbacks, not merely network I/O.
     for (let attempt = 0; attempt < 50 && failed.size !== weapons.length; attempt++) await run.waitForTimeout(100);
@@ -314,7 +378,12 @@ async function assertProtectedCrouchRequests() {
     }
     return {phase:'protected-crouch-transport', requested:4, sameOriginCookie:4, rejected401:4, actualWebExport:true, simulatedDelivery:true};
   } finally {
-    await isolated.close();
+    try {
+      await isolatedBrowser?.close();
+    } finally {
+      if (fixture?.listening) await new Promise(resolve => fixture.close(resolve));
+      await rm(fixtureDir, {recursive: true, force: true});
+    }
   }
 }
 
