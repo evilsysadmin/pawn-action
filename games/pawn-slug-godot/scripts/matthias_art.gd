@@ -497,6 +497,10 @@ func _admit_v6_bank(image: Image, bytes: PackedByteArray, weapon_id: String) -> 
     _directional_ready_by_weapon.erase(weapon_id)
     _directional_body_y_by_weapon.erase(weapon_id)
     _v6_sha_by_weapon[weapon_id] = actual
+    # Warm the matching stride even for weapons not currently equipped.
+    # Deferred and optional: no first-frame or arsenal bootstrap dependency.
+    if is_inside_tree():
+        call_deferred("_ensure_crouch_preview", weapon_id)
     return true
 
 func _crouch_preview_url(weapon_id: String, origin: String) -> String:
@@ -504,32 +508,56 @@ func _crouch_preview_url(weapon_id: String, origin: String) -> String:
         return ""
     return CROUCH_PREVIEW_ORIGIN + "/art/matthias/crouch-walk-v6/%s.png" % weapon_id
 
-func _ensure_crouch_preview(weapon_id: String) -> void:
-    if not OS.has_feature("web") or not _v6_sha_by_weapon.has(weapon_id):
-        return
-    var url := _crouch_preview_url(weapon_id, str(JavaScriptBridge.eval("window.location.origin")))
-    if url.is_empty():
-        return
+# Claim the exact current canonical bank once per actor, regardless of which
+# weapon is equipped. Also used by the offline scheduling regression.
+func _claim_crouch_preview_bank(weapon_id: String, origin: String) -> SpriteFrames:
+    if _crouch_preview_url(weapon_id, origin).is_empty() or not _v6_sha_by_weapon.has(weapon_id):
+        return null
     var frames: SpriteFrames = _full_frames_by_weapon.get(weapon_id)
     if frames == null or frames.has_animation("crouch_walk"):
-        return
+        return null
     var bank_id := frames.get_instance_id()
     if _crouch_preview_attempted.get(weapon_id, 0) == bank_id:
-        return
+        return null
     _crouch_preview_attempted[weapon_id] = bank_id
+    return frames
+
+func _ensure_crouch_preview(weapon_id: String) -> void:
+    if not OS.has_feature("web") or not is_inside_tree():
+        return
+    # Protected staging permits WASM, not JavaScript string evaluation.
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    if bridge == null:
+        return
+    var origin := str(bridge.currentOrigin())
+    var frames := _claim_crouch_preview_bank(weapon_id, origin)
+    if frames == null:
+        return
+    var url := _crouch_preview_url(weapon_id, origin)
     var request := HTTPRequest.new()
     request.timeout = 8.0
     request.max_redirects = 0
     request.body_size_limit = CROUCH_PREVIEW_MAX_BYTES
     add_child(request)
     request.request_completed.connect(_on_crouch_preview_loaded.bind(weapon_id, frames, request), CONNECT_ONE_SHOT)
-    if request.request(url) != OK:
+    var request_error := request.request(url)
+    if request_error != OK:
         request.queue_free()
+        print("Matthias crouch-walk unavailable: weapon=%s request_error=%d" % [weapon_id, request_error])
 
 func _on_crouch_preview_loaded(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, weapon_id: String, frames: SpriteFrames, request: HTTPRequest) -> void:
     request.queue_free()
-    if result == HTTPRequest.RESULT_SUCCESS and code == 200 and _admit_crouch_preview(weapon_id, frames, bytes):
+    if _full_frames_by_weapon.get(weapon_id) != frames:
+        return
+    if frames.has_animation("crouch_walk"):
+        return
+    if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+        print("Matthias crouch-walk unavailable: weapon=%s result=%d http=%d" % [weapon_id, result, code])
+        return
+    if _admit_crouch_preview(weapon_id, frames, bytes):
         print("Matthias staging crouch preview installed: " + weapon_id)
+    else:
+        print("Matthias crouch-walk unavailable: weapon=%s rejected pinned strip" % weapon_id)
 
 func _admit_crouch_preview(weapon_id: String, frames: SpriteFrames, bytes: PackedByteArray) -> bool:
     # Reject stale requests, fallback banks, duplicate overlays and all unpinned bytes.
@@ -945,6 +973,9 @@ func _begin_background_atlas_warmup() -> void:
             continue
         if not _canonical_bank_ready(weapon_id):
             _background_full_queue.append(weapon_id)
+        else:
+            # Previously cached banks also need their optional gait warmed.
+            call_deferred("_ensure_crouch_preview", weapon_id)
 
     _start_next_background_full_bank()
 
