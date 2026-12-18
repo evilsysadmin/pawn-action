@@ -162,6 +162,7 @@ var enemy_projectiles: Array[Dictionary] = []
 var thrown_grenades: Array[Dictionary] = []
 var explosion_fx: Array[Dictionary] = []
 var muzzle_fx: Array[Dictionary] = []
+var _muzzle_visual_variant := 0
 var _casings := CasingVisual.new()
 var impact_fx: Array[Dictionary] = []
 var enemies: Array[Dictionary] = []
@@ -458,6 +459,7 @@ func _on_player_fired(origin: Vector2, direction: Vector2, shot: Dictionary) -> 
         var velocity := safe_direction.rotated(angle) * speed
         projectiles.append({
             "position": origin,
+            "visual_origin": origin,
             "velocity": velocity,
             "damage": damage,
             "weapon": weapon,
@@ -1033,6 +1035,7 @@ func _update_bunker_turret(setpiece: Dictionary, delta: float) -> void:
     var direction := (target - origin).normalized()
     enemy_projectiles.append({
         "position": origin,
+        "visual_origin": origin,
         "velocity": direction * float(profile["speed"]),
         "weapon": "machinegun",
         "explosive": false,
@@ -2486,6 +2489,7 @@ func _fire_bishop_shell(enemy: Dictionary) -> void:
         return
     enemy_projectiles.append({
         "position": origin,
+        "visual_origin": origin,
         "velocity": direction * float(profile["speed"]),
         "weapon": "panzerfaust",
         "explosive": true,
@@ -2502,6 +2506,7 @@ func _fire_bishop_suppression(enemy: Dictionary, shot_index: int) -> void:
         return
     enemy_projectiles.append({
         "position": origin,
+        "visual_origin": origin,
         "velocity": Vector2(direction * float(lane["speed"]), 0.0),
         "weapon": "machinegun",
         "explosive": false,
@@ -2585,6 +2590,7 @@ func _try_enemy_fire(enemy: Dictionary) -> void:
         var angle := miss_bias + (randf_range(-spread, spread) if spread > 0.0 else 0.0)
         enemy_projectiles.append({
             "position": origin,
+            "visual_origin": origin,
             "velocity": base_direction.rotated(angle) * float(profile["speed"]),
             "weapon": weapon,
             "explosive": bool(profile["explosive"]),
@@ -2613,6 +2619,7 @@ func _fire_boss(explosive: bool) -> bool:
     var angle := randf_range(-spread, spread) if spread > 0.0 else 0.0
     enemy_projectiles.append({
         "position": origin,
+        "visual_origin": origin,
         "velocity": direction.rotated(angle) * float(profile["speed"]),
         "weapon": weapon,
         "explosive": explosive,
@@ -2808,8 +2815,10 @@ func _add_muzzle_fx(origin: Vector2, direction: Vector2, weapon: String) -> void
     var duration := MuzzleVisual.lifetime(weapon, _reduced_motion, MUZZLE_FLASH_SECONDS)
     if muzzle_fx.size() >= MuzzleVisual.MAX_EFFECTS:
         muzzle_fx.pop_front()
+    _muzzle_visual_variant = (_muzzle_visual_variant + 1) % 4
     muzzle_fx.append({
         "position": origin,
+        "variant": _muzzle_visual_variant,
         "direction": safe_direction,
         "weapon": weapon,
         "age": 0.0,
@@ -2899,25 +2908,30 @@ func _draw_projectile(projectile: Dictionary, hostile: bool) -> void:
     var warm := Color("f0bd6b") if not hostile else Color("e46f5f")
     var hot := Color("fff3c9") if not hostile else Color("ffd0c7")
 
-    match weapon:
-        "machinegun":
-            draw_line(position - direction * 34.0, position, Color(warm.r, warm.g, warm.b, 0.38), 4.0)
-            draw_line(position - direction * 25.0, position + direction * 3.0, hot, 1.8)
-            draw_circle(position, 2.6, hot)
-        "shotgun":
-            draw_line(position - direction * 13.0, position, Color(warm.r, warm.g, warm.b, 0.46), 2.4)
-            draw_circle(position, 2.2, hot)
-        "panzerfaust":
-            var smoke := Color(0.58, 0.59, 0.55, 0.24)
-            draw_line(position - direction * 42.0, position - direction * 11.0, smoke, 7.0)
-            draw_circle(position - direction * 10.0, 5.0, Color(1.0, 0.45, 0.12, 0.72))
-            draw_line(position - direction * 7.0, position + direction * 7.0, Color("696b61"), 8.0)
-            draw_circle(position + direction * 7.0, 4.5, warm)
-            draw_circle(position + direction * 9.0, 2.3, hot)
-        _:
-            draw_line(position - direction * 22.0, position, Color(warm.r, warm.g, warm.b, 0.34), 3.0)
-            draw_line(position - direction * 13.0, position + direction * 2.0, hot, 1.5)
-            draw_circle(position, 3.0, hot)
+    var spec := MuzzleVisual.tracer_profile(weapon)
+    var tail := MuzzleVisual.tracer_length(projectile, spec.x)
+    if weapon == "panzerfaust":
+        var smoke := Color(0.58, 0.59, 0.55, 0.24)
+        if tail > 11.0 and not _reduced_motion:
+            draw_line(position - direction * tail, position - direction * 11.0, smoke, 7.0, true)
+        draw_circle(position - direction * minf(10.0, tail), 4.0, Color(1.0, 0.45, 0.12, 0.72))
+        draw_line(position - direction * minf(7.0, tail), position + direction * 7.0, Color("696b61"), 8.0, true)
+        draw_circle(position + direction * 7.0, spec.z, warm)
+        draw_circle(position + direction * 9.0, 2.3, hot)
+        return
+    # Short bright bullet head, tapered directional tail and a soft outer
+    # trace. Pellets stay compact so a shotgun does not look like a laser fan.
+    var side := Vector2(-direction.y, direction.x)
+    if tail > 0.1:
+        if not _reduced_motion:
+            draw_colored_polygon(PackedVector2Array([
+                position - direction * tail,
+                position - direction * tail * 0.22 - side * spec.y * 0.5,
+                position + direction * 2.0,
+                position - direction * tail * 0.22 + side * spec.y * 0.5,
+            ]), Color(warm.r, warm.g, warm.b, 0.48))
+        draw_line(position - direction * tail * 0.68, position + direction * 2.0, hot, 1.4 if weapon != "shotgun" else 1.1, true)
+    draw_circle(position, spec.z, hot)
 
 func _draw_muzzle_flashes() -> void:
     for effect in muzzle_fx:
