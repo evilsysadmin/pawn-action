@@ -65,15 +65,8 @@ const ENEMY_TRAVERSAL_TERRAIN_AIR_SPEED_SCALE := 1.65
 const ENEMY_TRAVERSAL_PIT_AIR_SPEED_SCALE := 5.0
 const ENEMY_TRAVERSAL_TERRAIN_MIN_AIR_SPEED := 150.0
 const ENEMY_TRAVERSAL_PIT_MIN_AIR_SPEED := 285.0
-const KNIGHT_SPRINT_MULTIPLIER := 1.45
-const KNIGHT_GRAVITY := 880.0
-const KNIGHT_LEAP_SPEED := 300.0
-const KNIGHT_LEAP_RANGE := 300.0
-const KNIGHT_NEAR_SPEED_SCALE := 0.25
-const KNIGHT_INITIAL_LEAP_MIN := 0.70
-const KNIGHT_INITIAL_LEAP_MAX := 1.90
-const KNIGHT_LEAP_COOLDOWN_MIN := 2.20
-const KNIGHT_LEAP_COOLDOWN_MAX := 3.60
+# Optional movement tuning is separate from the fixed roster stats contract.
+const ENEMY_SPRINT_OVERRIDES := {"knight": 1.45}
 const BOSS_REGULAR_RANGE := 1280.0
 const BOSS_SHELL_RANGE := 1440.0
 const BOSS_SHELL_WINDUP := 0.62
@@ -118,6 +111,7 @@ const MOVEMENT_HINT_LOOKAHEAD := 180.0
 const MOVEMENT_HINT_TRAIL := 36.0
 const ENEMY_TYPES := {
     "pawn": {"hp": 34, "speed": 54.0, "width": 45.0, "height": 73.0, "standoff": 270.0},
+    # Legacy type IDs stay stable for authored maps, art and saved missions.
     "knight": {"hp": 62, "speed": 92.0, "width": 57.0, "height": 80.0, "standoff": 225.0},
     "rook": {"hp": 112, "speed": 0.0, "width": 68.0, "height": 90.0, "standoff": 420.0},
     "bishop": {"hp": 310, "speed": 42.0, "width": 90.0, "height": 128.0, "standoff": 430.0},
@@ -585,8 +579,6 @@ func _on_player_respawned(_current_hp: int, _max_hp: int, _lives_remaining: int)
             enemy["suppression_shots"] = 0
             enemy["suppression_index"] = 0
             enemy["suppression_shot_cooldown"] = 0.0
-        elif String(enemy["type"]) == "knight":
-            enemy["leap_cooldown"] = randf_range(KNIGHT_INITIAL_LEAP_MIN, KNIGHT_INITIAL_LEAP_MAX)
         enemies[index] = enemy
     _hostile_grace_remaining = RESPAWN_HOSTILE_GRACE_SECONDS
     if boss_spawned and not boss_defeated:
@@ -681,8 +673,6 @@ func _enemy_from_spawn(spawn: Dictionary, variant: int, id_prefix: String) -> Di
         enemy["suppression_shots"] = 0
         enemy["suppression_index"] = 0
         enemy["suppression_shot_cooldown"] = 0.0
-    elif type == "knight":
-        enemy["leap_cooldown"] = randf_range(KNIGHT_INITIAL_LEAP_MIN, KNIGHT_INITIAL_LEAP_MAX)
     return enemy
 
 func _build_stage_setpieces() -> void:
@@ -1889,69 +1879,13 @@ func _update_enemies(delta: float) -> void:
             enemies[index] = enemy
             continue
 
-        if type == "knight":
-            enemy["leap_cooldown"] = maxf(0.0, float(enemy["leap_cooldown"]) - delta)
-
         if can_act:
             var speed := float(stats["speed"])
             var standoff := _enemy_weapon_standoff(enemy, stats)
             if speed > 0.0:
                 _update_enemy_ai_plan(enemy, stats, standoff, delta)
-            if type == "knight":
-                var ladder_scale := _update_enemy_ladder_movement(enemy, stats, delta)
-                if ladder_scale >= 0.0:
-                    movement_speed_scale = ladder_scale
-                else:
-                    var target_x := float(enemy.get("ai_target_x", float(player.global_position.x)))
-                    var target_distance_x := target_x - float(enemy["x"])
-                    var target_abs_distance := absf(target_distance_x)
-                    var move_direction := EnemyUtilityAI.direction_to_target(target_distance_x)
-                    var knight_speed_scale := KNIGHT_NEAR_SPEED_SCALE
-                    if is_zero_approx(move_direction):
-                        knight_speed_scale = 0.0
-                    if target_abs_distance > standoff + SOLDIER_SPRINT_MARGIN:
-                        knight_speed_scale = KNIGHT_SPRINT_MULTIPLIER
-                    elif target_abs_distance > standoff:
-                        knight_speed_scale = 1.0
-                    if not bool(enemy.get("on_ground", true)):
-                        move_direction = float(enemy.get("air_direction", move_direction))
-                        knight_speed_scale = maxf(
-                            knight_speed_scale,
-                            float(enemy.get("air_speed_scale", 1.0)),
-                        )
-                    elif _enemy_try_auto_jump(enemy, move_direction):
-                        knight_speed_scale = maxf(
-                            knight_speed_scale,
-                            float(enemy.get("air_speed_scale", 1.0)),
-                        )
-                    var knight_speed := speed * knight_speed_scale
-                    var previous_x := float(enemy["x"])
-                    var movement_bounds := _enemy_horizontal_bounds(enemy, 360.0)
-                    enemy["x"] = clampf(
-                        previous_x + move_direction * knight_speed * delta,
-                        movement_bounds.x,
-                        movement_bounds.y,
-                    )
-                    if not is_equal_approx(previous_x, float(enemy["x"])):
-                        movement_speed_scale = knight_speed_scale
-                    if (
-                        float(enemy["leap_cooldown"]) <= 0.0
-                        and target_abs_distance < KNIGHT_LEAP_RANGE
-                        and not is_zero_approx(move_direction)
-                        and bool(enemy["on_ground"])
-                        and String(enemy.get("traversal_mode", "ground")) == "ground"
-                    ):
-                        _begin_enemy_jump(
-                            enemy,
-                            move_direction,
-                            KNIGHT_LEAP_SPEED,
-                            maxf(1.15, knight_speed_scale),
-                        )
-                        enemy["leap_cooldown"] = randf_range(
-                            KNIGHT_LEAP_COOLDOWN_MIN,
-                            KNIGHT_LEAP_COOLDOWN_MAX,
-                        )
-            elif speed > 0.0:
+                # All mobile soldiers execute the same committed movement
+                # policy, with class-specific speed and weapon profiles.
                 movement_speed_scale = _update_soldier_movement(
                     enemy,
                     stats,
@@ -2055,7 +1989,7 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
                     return 0.0
                 move_direction = toward_target
                 if target_abs_distance > standoff + SOLDIER_SPRINT_MARGIN:
-                    speed_scale = SOLDIER_SPRINT_MULTIPLIER
+                    speed_scale = float(ENEMY_SPRINT_OVERRIDES.get(String(enemy.get("type", "")), SOLDIER_SPRINT_MULTIPLIER))
                 elif target_abs_distance > standoff + SOLDIER_ADVANCE_MARGIN:
                     speed_scale = SOLDIER_ADVANCE_MULTIPLIER
                 else:
@@ -2398,8 +2332,7 @@ func _update_enemy_vertical(enemy: Dictionary, delta: float) -> void:
 
     if not on_ground:
         var previous_y := foot_y
-        var gravity := KNIGHT_GRAVITY if String(enemy.get("type", "")) == "knight" else ENEMY_TRAVERSAL_GRAVITY
-        velocity_y += gravity * delta
+        velocity_y += ENEMY_TRAVERSAL_GRAVITY * delta
         foot_y += velocity_y * delta
         if velocity_y >= 0.0:
             var landing_y := _enemy_landing_y(world_x, previous_y, foot_y)
