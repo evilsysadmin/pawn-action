@@ -189,8 +189,33 @@ func _self_test() -> void:
     if candidate._admit_crouch_preview("pistol", base_frames, PackedByteArray([1, 2, 3])) or base_frames.has_animation("crouch_walk"):
         _fail("Invalid preview bytes modified baseline")
         return
-    Art._full_frames_by_weapon.erase("pistol")
-    Art._v6_sha_by_weapon.erase("pistol")
+    # Each weapon's admitted bank can be warmed before equip; a wrong
+    # origin must not consume the attempt, and repeat claims are deduplicated.
+    for weapon in CANDIDATE_SHA:
+        var bank := SpriteFrames.new()
+        bank.add_animation("crouch")
+        Art._full_frames_by_weapon[weapon] = bank
+        Art._v6_sha_by_weapon[weapon] = REFERENCE_SHA[weapon]
+        if candidate._claim_crouch_preview_bank(weapon, "https://example.com") != null:
+            _fail("Wrong origin claimed a bank: " + String(weapon))
+            return
+        if candidate._claim_crouch_preview_bank(weapon, Art.CROUCH_PREVIEW_ORIGIN) != bank:
+            _fail("Admitted weapon not eligible for prewarm: " + String(weapon))
+            return
+        if candidate._claim_crouch_preview_bank(weapon, Art.CROUCH_PREVIEW_ORIGIN) != null:
+            _fail("Duplicate prewarm claimed: " + String(weapon))
+            return
+        var replacement := SpriteFrames.new()
+        replacement.add_animation("crouch")
+        Art._full_frames_by_weapon[weapon] = replacement
+        if candidate._claim_crouch_preview_bank(weapon, Art.CROUCH_PREVIEW_ORIGIN) != replacement:
+            _fail("Replacement bank could not prewarm: " + String(weapon))
+            return
+        Art._full_frames_by_weapon.erase(weapon)
+        Art._v6_sha_by_weapon.erase(weapon)
+        if candidate._claim_crouch_preview_bank(weapon, Art.CROUCH_PREVIEW_ORIGIN) != null:
+            _fail("Unadmitted bank eligible: " + String(weapon))
+            return
     candidate._body.sprite_frames.set_meta(Art.CROUCH_PREVIEW_META, true)
     candidate._sync_locomotion_playback(0.30)
     var fps: float = candidate._body.sprite_frames.get_animation_speed("crouch_walk") * candidate._body.speed_scale

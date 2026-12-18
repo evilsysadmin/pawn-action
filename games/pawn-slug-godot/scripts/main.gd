@@ -1550,7 +1550,7 @@ func _explosion_damage(base_damage: int, distance: float, radius: float) -> int:
     return maxi(1, int(round(float(base_damage) * clampf(falloff, 0.0, 1.0))))
 
 func _add_explosion_fx(position: Vector2, radius: float) -> void:
-    combat_audio.play_explosion()
+    combat_audio.play_explosion(Vector2(player.global_position).distance_to(position))
     _add_camera_kick(Vector2(randf_range(-0.7, 0.7), randf_range(-0.45, 0.25)), 7.0)
     explosion_fx.append({
         "position": position,
@@ -2839,7 +2839,7 @@ func _impact_surface_at(point: Vector2, hostile: bool) -> String:
     return "neutral"
 
 func _add_impact_fx(position: Vector2, velocity: Vector2, weapon: String, hostile: bool, surface: String = "neutral") -> void:
-    combat_audio.play_impact(hostile, surface)
+    combat_audio.play_impact(hostile, surface, Vector2(player.global_position).distance_to(position))
     impact_fx.append({
         "position": position,
         "incoming": velocity.normalized(),

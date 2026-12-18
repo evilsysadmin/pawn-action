@@ -45,6 +45,7 @@ var _pickup_panel: Panel
 var _pickup_label: Label
 var _pickup_remaining := 0.0
 var _last_signature := ""
+var _depleted_weapon := ""
 
 func _ready() -> void:
     _root = get_parent()
@@ -58,6 +59,8 @@ func _ready() -> void:
     _build_status()
     _build_objective()
     _build_pickup_notice()
+    if _player != null and _player.has_signal("weapon_changed"):
+        _player.connect("weapon_changed", _on_weapon_changed)
     get_viewport().size_changed.connect(_layout)
     _layout()
     _refresh(true)
@@ -183,6 +186,23 @@ func show_pickup(kind: String, gained: int) -> void:
         _pickup_label.add_theme_color_override("font_color", GOLD)
     else:
         return
+    _show_notice()
+
+# The real shot emits the depleted weapon with ammo=0, then the pistol.
+# A normal selection, restored state or same-weapon pickup does not qualify.
+func _on_weapon_changed(weapon_id: String, ammo_remaining: int) -> void:
+    if ammo_remaining == 0 and weapon_id != "pistol" and WEAPON_LABELS.has(weapon_id):
+        _depleted_weapon = weapon_id
+        return
+    var depleted := _depleted_weapon
+    _depleted_weapon = ""
+    if depleted.is_empty() or weapon_id != "pistol" or ammo_remaining != -1:
+        return
+    _pickup_label.text = "%s · AGOTADA" % WEAPON_LABELS[depleted] if depleted != "panzerfaust" else "PANZERFAUST · AGOTADO"
+    _pickup_label.add_theme_color_override("font_color", Color("e77761"))
+    _show_notice()
+
+func _show_notice() -> void:
     _pickup_remaining = PICKUP_SECONDS
     _pickup_panel.modulate.a = 1.0
     _pickup_panel.show()
@@ -268,12 +288,14 @@ func _refresh(force: bool) -> void:
     for i in range(_health_segments.size()):
         _health_segments[i].color = health_color if i < hp else TRACK
     _lives.text = str(lives)
+    _lives.add_theme_color_override("font_color", Color("e77761") if lives <= 1 else INK)
     _grenades.text = str(grenades)
     _grenades.add_theme_color_override("font_color", MUTED if grenades <= 0 else INK)
     _weapon.text = String(WEAPON_LABELS.get(weapon, weapon.to_upper()))
-    _ammo.text = "∞" if ammo < 0 else str(ammo)
     var low_ammo := ammo >= 0 and ammo <= int(LOW_AMMO.get(weapon, 0))
-    _ammo.add_theme_color_override("font_color", Color("e77761") if ammo == 0 else (GOLD if low_ammo else INK))
+    # A text marker complements colour; the number always remains authoritative.
+    _ammo.text = "∞" if ammo < 0 else ("!  %d" % ammo if low_ammo else str(ammo))
+    _ammo.add_theme_color_override("font_color", Color("e77761") if ammo >= 0 and ammo <= 1 else (GOLD if low_ammo else INK))
 
     var objective_color := GOLD
     var objective_ratio := float(percent) / 100.0

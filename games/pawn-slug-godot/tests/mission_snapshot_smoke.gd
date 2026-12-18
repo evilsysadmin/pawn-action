@@ -20,7 +20,10 @@ func _expect_combat_hud(runtime: Node) -> void:
     _expect(hud._health_value.text == "1 / 3", "combat HUD reads live health")
     _expect(hud._health_segments[0].color != hud._health_segments[1].color and hud._health_segments[1].color == hud._health_segments[2].color, "combat HUD displays exactly one filled health segment")
     _expect(hud._lives.text == "2" and hud._grenades.text == "1", "combat HUD reads lives and grenades")
-    _expect(hud._ammo.text == ("∞" if runtime.player.current_ammo() < 0 else str(runtime.player.current_ammo())), "combat HUD reads current weapon ammunition")
+    var live_ammo: int = runtime.player.current_ammo()
+    var low_limit: int = {"machinegun": 18, "shotgun": 5, "panzerfaust": 2}.get(runtime.player.weapon, 0)
+    var expected_ammo := "∞" if live_ammo < 0 else ("!  %d" % live_ammo if live_ammo <= low_limit else str(live_ammo))
+    _expect(hud._ammo.text == expected_ammo, "combat HUD reads current weapon ammunition and low marker")
     _expect(hud._status.mouse_filter == Control.MOUSE_FILTER_IGNORE and hud._objective_panel.mouse_filter == Control.MOUSE_FILTER_IGNORE, "combat HUD does not intercept input")
     _expect(hud._objective_fill.size.x >= 0.0 and hud._objective_fill.size.x <= 224.0, "combat HUD progress stays bounded")
     var start := float(runtime._stage_start_x)
@@ -52,7 +55,7 @@ func _expect_combat_hud(runtime: Node) -> void:
     runtime.player.weapon = "machinegun"
     runtime.player.arsenal["machinegun"]["ammo"] = 3
     hud._refresh(true)
-    _expect(hud._ammo.text == "3" and hud._ammo.get_theme_color("font_color") == Color("d7b478"), "low ammunition is visibly distinct")
+    _expect(hud._ammo.text == "!  3" and hud._ammo.get_theme_color("font_color") == Color("d7b478"), "low ammunition is visibly distinct")
     runtime.player.arsenal["machinegun"]["ammo"] = original_ammo
     runtime.player.weapon = original_weapon
     hud._refresh(true)
