@@ -1135,6 +1135,52 @@ func _run() -> void:
     enemy_probe.enemies.clear()
     enemy_probe.enemy_visuals.clear()
 
+    # A proximity alert behind solid cover must not invent a contact.
+    # The real visual adapter must face heard/seen intel, not live hidden X.
+    group_target.position = Vector2(700.0, 568.0)
+    enemy_probe._obstacles.append(Rect2(800.0, 400.0, 50.0, 210.0))
+    var perception_enemy := {
+        "id": "perception-pawn", "type": "pawn", "role": "assaulter",
+        "x": 900.0, "spawn_x": 900.0, "y": 610.0,
+        "hp": 34, "max_hp": 34, "alerted": false, "reaction": 0.0,
+        "ai_memory_remaining": 0.0, "ai_visible": false,
+        "ai_last_target_x": 900.0, "ai_last_target_foot_y": 610.0,
+    }
+    var perception_stats: Dictionary = enemy_probe.ENEMY_TYPES["pawn"]
+    _expect(not enemy_probe._enemy_has_line_of_sight(perception_enemy, perception_stats),
+        "perception probe starts behind solid cover")
+    _expect(enemy_probe._enemy_engaged(perception_enemy, 200.0), "nearby threat wakes the soldier")
+    _expect(float(perception_enemy["ai_memory_remaining"]) == 0.0
+        and float(perception_enemy["ai_last_target_x"]) == 900.0,
+        "proximity without LOS does not invent hidden target coordinates")
+    var perception_visual := EnemyVisualProbe.new()
+    enemy_probe.add_child(perception_visual)
+    enemy_probe.enemy_visuals["perception-pawn"] = perception_visual
+    enemy_probe._sync_enemy_visual(perception_enemy, 0.0)
+    _expect(perception_visual._facing_sign == 1.0, "unknown contact preserves facing")
+    enemy_probe.enemies.append(perception_enemy)
+    enemy_probe._alert_enemies(1100.0, 600.0)
+    enemy_probe._sync_enemy_visual(perception_enemy, 0.0)
+    _expect(float(perception_enemy["ai_last_target_x"]) == 1100.0
+        and perception_visual._facing_sign == 1.0, "orientation follows heard contact, not hidden player")
+    enemy_probe._obstacles.clear()
+    enemy_probe._update_enemy_ai_plan(perception_enemy, perception_stats, 270.0, 0.05)
+    enemy_probe._sync_enemy_visual(perception_enemy, 0.0)
+    _expect(bool(perception_enemy["ai_visible"]) and perception_visual._facing_sign == -1.0,
+        "visible reacquisition turns soldier toward actual contact")
+    group_target.position = Vector2(1100.0, 568.0)
+    enemy_probe._obstacles.append(Rect2(950.0, 400.0, 50.0, 210.0))
+    enemy_probe._update_enemy_ai_plan(perception_enemy, perception_stats, 270.0, 10.0)
+    enemy_probe._sync_enemy_visual(perception_enemy, 0.0)
+    _expect(not bool(perception_enemy["ai_visible"]) and float(perception_enemy["ai_memory_remaining"]) == 0.0
+        and perception_visual._facing_sign == -1.0 and perception_visual.facing_changes == 1,
+        "expired contact does not cause a second flip toward hidden player")
+    enemy_probe._obstacles.clear()
+    enemy_probe.enemies.clear()
+    enemy_probe.enemy_visuals.clear()
+    perception_visual.free()
+    group_target.position = Vector2(1000.0, 568.0)
+
     var group_specs := [
         {"id": "group-near-left", "type": "pawn", "x": 940.0},
         {"id": "group-near-right", "type": "commando", "x": 1060.0},
