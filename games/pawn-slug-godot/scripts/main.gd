@@ -2,6 +2,7 @@ extends Node2D
 
 const EnemyVisual := preload("res://scripts/enemy_visual.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
+const EnemySkill := preload("res://scripts/enemy_skill.gd")
 const BossVisual := preload("res://scripts/boss_visual.gd")
 const ExplosionVisual := preload("res://scripts/explosion_visual.gd")
 const PickupVisual := preload("res://scripts/pickup_visual.gd")
@@ -162,6 +163,7 @@ var enemy_projectiles: Array[Dictionary] = []
 var thrown_grenades: Array[Dictionary] = []
 var explosion_fx: Array[Dictionary] = []
 var muzzle_fx: Array[Dictionary] = []
+var _muzzle_visual_variant := 0
 var _casings := CasingVisual.new()
 var impact_fx: Array[Dictionary] = []
 var enemies: Array[Dictionary] = []
@@ -458,6 +460,7 @@ func _on_player_fired(origin: Vector2, direction: Vector2, shot: Dictionary) -> 
         var velocity := safe_direction.rotated(angle) * speed
         projectiles.append({
             "position": origin,
+            "visual_origin": origin,
             "velocity": velocity,
             "damage": damage,
             "weapon": weapon,
@@ -1033,6 +1036,7 @@ func _update_bunker_turret(setpiece: Dictionary, delta: float) -> void:
     var direction := (target - origin).normalized()
     enemy_projectiles.append({
         "position": origin,
+        "visual_origin": origin,
         "velocity": direction * float(profile["speed"]),
         "weapon": "machinegun",
         "explosive": false,
@@ -1713,6 +1717,9 @@ func _enemy_remember_player(enemy: Dictionary, memory_seconds: float) -> void:
         memory_seconds,
     )
 
+func _enemy_skill_rank(enemy: Dictionary) -> int:
+    return EnemySkill.rank_index(enemy, _stage_start_x, _extraction_x)
+
 func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float, delta: float) -> void:
     var visible := _enemy_has_line_of_sight(enemy, stats)
     var memory_remaining := maxf(0.0, float(enemy.get("ai_memory_remaining", 0.0)) - delta)
@@ -1720,7 +1727,7 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
     enemy["ai_visible"] = visible
 
     if visible:
-        _enemy_remember_player(enemy, EnemyUtilityAI.MEMORY_SECONDS)
+        _enemy_remember_player(enemy, EnemySkill.memory_seconds(_enemy_skill_rank(enemy), EnemyUtilityAI.MEMORY_SECONDS))
         memory_remaining = float(enemy["ai_memory_remaining"])
 
     var target_known := visible or memory_remaining > 0.0
@@ -2157,7 +2164,14 @@ func _enemy_route_ladder_toward(enemy: Dictionary, target_foot_y: float) -> Dict
         var exit_gap := absf(target_y - target_foot_y)
         if exit_gap >= current_gap - 8.0:
             continue
-        var score := x_distance + exit_gap * 0.35
+        # Rank scores only ladders which already passed the progress gate.
+        # Use the last known target, not hidden live player position.
+        var target_x := float(enemy.get("ai_target_x", current_x))
+        var exit_x := ladder_x
+        if going_up:
+            exit_x += signf(float(ladder.get("exit_dir", 1.0))) * ENEMY_TRAVERSAL_LADDER_EXIT_NUDGE
+        var score := EnemySkill.ladder_cost(_enemy_skill_rank(enemy), x_distance,
+            exit_gap, absf(exit_x - target_x))
         if score >= best_score:
             continue
         best_score = score
@@ -2493,6 +2507,7 @@ func _fire_bishop_shell(enemy: Dictionary) -> void:
         return
     enemy_projectiles.append({
         "position": origin,
+        "visual_origin": origin,
         "velocity": direction * float(profile["speed"]),
         "weapon": "panzerfaust",
         "explosive": true,
@@ -2509,6 +2524,7 @@ func _fire_bishop_suppression(enemy: Dictionary, shot_index: int) -> void:
         return
     enemy_projectiles.append({
         "position": origin,
+        "visual_origin": origin,
         "velocity": Vector2(direction * float(lane["speed"]), 0.0),
         "weapon": "machinegun",
         "explosive": false,
@@ -2592,6 +2608,7 @@ func _try_enemy_fire(enemy: Dictionary) -> void:
         var angle := miss_bias + (randf_range(-spread, spread) if spread > 0.0 else 0.0)
         enemy_projectiles.append({
             "position": origin,
+            "visual_origin": origin,
             "velocity": base_direction.rotated(angle) * float(profile["speed"]),
             "weapon": weapon,
             "explosive": bool(profile["explosive"]),
@@ -2620,6 +2637,7 @@ func _fire_boss(explosive: bool) -> bool:
     var angle := randf_range(-spread, spread) if spread > 0.0 else 0.0
     enemy_projectiles.append({
         "position": origin,
+        "visual_origin": origin,
         "velocity": direction.rotated(angle) * float(profile["speed"]),
         "weapon": weapon,
         "explosive": explosive,
@@ -2815,8 +2833,10 @@ func _add_muzzle_fx(origin: Vector2, direction: Vector2, weapon: String) -> void
     var duration := MuzzleVisual.lifetime(weapon, _reduced_motion, MUZZLE_FLASH_SECONDS)
     if muzzle_fx.size() >= MuzzleVisual.MAX_EFFECTS:
         muzzle_fx.pop_front()
+    _muzzle_visual_variant = (_muzzle_visual_variant + 1) % 4
     muzzle_fx.append({
         "position": origin,
+        "variant": _muzzle_visual_variant,
         "direction": safe_direction,
         "weapon": weapon,
         "age": 0.0,
@@ -2906,25 +2926,30 @@ func _draw_projectile(projectile: Dictionary, hostile: bool) -> void:
     var warm := Color("f0bd6b") if not hostile else Color("e46f5f")
     var hot := Color("fff3c9") if not hostile else Color("ffd0c7")
 
-    match weapon:
-        "machinegun":
-            draw_line(position - direction * 34.0, position, Color(warm.r, warm.g, warm.b, 0.38), 4.0)
-            draw_line(position - direction * 25.0, position + direction * 3.0, hot, 1.8)
-            draw_circle(position, 2.6, hot)
-        "shotgun":
-            draw_line(position - direction * 13.0, position, Color(warm.r, warm.g, warm.b, 0.46), 2.4)
-            draw_circle(position, 2.2, hot)
-        "panzerfaust":
-            var smoke := Color(0.58, 0.59, 0.55, 0.24)
-            draw_line(position - direction * 42.0, position - direction * 11.0, smoke, 7.0)
-            draw_circle(position - direction * 10.0, 5.0, Color(1.0, 0.45, 0.12, 0.72))
-            draw_line(position - direction * 7.0, position + direction * 7.0, Color("696b61"), 8.0)
-            draw_circle(position + direction * 7.0, 4.5, warm)
-            draw_circle(position + direction * 9.0, 2.3, hot)
-        _:
-            draw_line(position - direction * 22.0, position, Color(warm.r, warm.g, warm.b, 0.34), 3.0)
-            draw_line(position - direction * 13.0, position + direction * 2.0, hot, 1.5)
-            draw_circle(position, 3.0, hot)
+    var spec := MuzzleVisual.tracer_profile(weapon)
+    var tail := MuzzleVisual.tracer_length(projectile, spec.x)
+    if weapon == "panzerfaust":
+        var smoke := Color(0.58, 0.59, 0.55, 0.24)
+        if tail > 11.0 and not _reduced_motion:
+            draw_line(position - direction * tail, position - direction * 11.0, smoke, 7.0, true)
+        draw_circle(position - direction * minf(10.0, tail), 4.0, Color(1.0, 0.45, 0.12, 0.72))
+        draw_line(position - direction * minf(7.0, tail), position + direction * 7.0, Color("696b61"), 8.0, true)
+        draw_circle(position + direction * 7.0, spec.z, warm)
+        draw_circle(position + direction * 9.0, 2.3, hot)
+        return
+    # Short bright bullet head, tapered directional tail and a soft outer
+    # trace. Pellets stay compact so a shotgun does not look like a laser fan.
+    var side := Vector2(-direction.y, direction.x)
+    if tail > 0.1:
+        if not _reduced_motion:
+            draw_colored_polygon(PackedVector2Array([
+                position - direction * tail,
+                position - direction * tail * 0.22 - side * spec.y * 0.5,
+                position + direction * 2.0,
+                position - direction * tail * 0.22 + side * spec.y * 0.5,
+            ]), Color(warm.r, warm.g, warm.b, 0.48))
+        draw_line(position - direction * tail * 0.68, position + direction * 2.0, hot, 1.4 if weapon != "shotgun" else 1.1, true)
+    draw_circle(position, spec.z, hot)
 
 func _draw_muzzle_flashes() -> void:
     for effect in muzzle_fx:

@@ -2,8 +2,12 @@ extends SceneTree
 
 const ImpactArt := preload("res://scripts/impact_visual.gd")
 const CombatAudio := preload("res://scripts/combat_audio.gd")
+const MuzzleArt := preload("res://scripts/muzzle_visual.gd")
 
 func _initialize() -> void:
+    if not _check_shot_visuals():
+        quit(1)
+        return
     var cases := [
         [ImpactArt.platform_surface("metal"), "metal"],
         [ImpactArt.platform_surface("stone"), "concrete"],
@@ -136,4 +140,35 @@ func _check_dense_mix(audio: Node) -> bool:
         push_error("Representative combat mix outside headroom budget: " + str(peak))
         return false
     print("COMBAT_AUDIO_DENSE_MIX peak=", peak)
+    return true
+
+func _check_shot_visuals() -> bool:
+    var profiles := {}
+    for weapon in ["pistol", "machinegun", "shotgun", "panzerfaust"]:
+        var p := MuzzleArt.profile(weapon)
+        var trace := MuzzleArt.tracer_profile(weapon)
+        if profiles.has(trace) or trace.x <= 0.0 or trace.y <= 0.0 or trace.z <= 0.0:
+            push_error("Invalid or duplicate tracer profile: " + weapon)
+            return false
+        profiles[trace] = true
+        var first := MuzzleArt.sample(weapon, 0.0, false)
+        var late := MuzzleArt.sample(weapon, float(p["flash"]), false)
+        var reduced := MuzzleArt.sample(weapon, float(p["flash"]) * 0.5, true)
+        if first["flash"] != 1.0 or late["flash"] != 0.0 or reduced["smoke"] != 0.0 or reduced["flash"] > 0.5:
+            push_error("Invalid flash envelope: " + weapon)
+            return false
+        var shape := MuzzleArt.flame_points(float(p["length"]), float(p["width"]), 0)
+        if shape.size() != 11 or Geometry2D.triangulate_polygon(shape).is_empty() or shape == MuzzleArt.flame_points(float(p["length"]), float(p["width"]), 3):
+            push_error("Invalid or invariant flame silhouette: " + weapon)
+            return false
+        for direction in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2(1, -1).normalized()]:
+            var projectile := {"position": Vector2(50, 50) + direction * 3.0, "visual_origin": Vector2(50, 50)}
+            if not is_equal_approx(MuzzleArt.tracer_length(projectile, trace.x), 3.0):
+                push_error("Tracer extends behind launch: " + weapon)
+                return false
+            projectile["position"] = Vector2(50, 50) + direction * 100.0
+            if not is_equal_approx(MuzzleArt.tracer_length(projectile, trace.x), trace.x):
+                push_error("Tracer maximum not bounded: " + weapon)
+                return false
+    print("SHOT_VISUAL_SMOKE OK weapons=4 flame_variants=true launch_clipping=true")
     return true
