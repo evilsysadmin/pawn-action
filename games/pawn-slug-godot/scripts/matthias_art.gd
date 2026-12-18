@@ -732,6 +732,12 @@ func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, 
     # the existing procedural recoil/muzzle path instead of restarting a
     # stationary firing pose on every shot.
     var authored_shoot_action := "" if crouch_locomoting else _shoot_action_for_state(on_floor, crouching, locomoting_now)
+    # A new shot in another direction cannot inherit the previous directional
+    # frame/socket (e.g. pistol UP then horizontal before the UP row ends).
+    if fired_now and _one_shot_action in ["shoot_up", "shoot_down", "shoot_diag_up", "shoot_diag_down"] and _one_shot_action != authored_shoot_action:
+        _one_shot_action = ""
+        _hold_one_shot = false
+        _action = ""
     if locomoting_now and _one_shot_action == "shoot":
         _one_shot_action = ""
         _hold_one_shot = false
