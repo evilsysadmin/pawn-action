@@ -89,7 +89,6 @@ const GRENADE_DAMAGE := 125
 const PANZER_BLAST_RADIUS := 152.0
 const EXPLOSION_VISUAL_SECONDS := 0.82
 const MUZZLE_FLASH_SECONDS := 0.085
-const IMPACT_FX_SECONDS := 0.16
 const CAMERA_KICK_DECAY := 32.0
 const BISHOP_SHELL_TELEGRAPH := 0.52
 const BISHOP_SHELL_RANGE := 1000.0
@@ -165,6 +164,7 @@ var muzzle_fx: Array[Dictionary] = []
 var _muzzle_visual_variant := 0
 var _casings := CasingVisual.new()
 var impact_fx: Array[Dictionary] = []
+var _impact_layer: Node2D
 var enemies: Array[Dictionary] = []
 var enemy_visuals: Dictionary = {}
 var pickups: Array[Dictionary] = []
@@ -197,6 +197,12 @@ var _enemy_suppression_origin_x := -INF
 
 func _ready() -> void:
     _reduced_motion = _prefers_reduced_motion()
+    # Contacts must remain visible over enemies and authored stage dressing.
+    _impact_layer = Node2D.new()
+    _impact_layer.name = "ForegroundImpactFX"
+    _impact_layer.z_index = ImpactVisual.FOREGROUND_Z
+    add_child(_impact_layer)
+    _impact_layer.draw.connect(_draw_impacts)
     var selected_stage := _selected_stage_id()
     if not _load_stage_manifest(selected_stage):
         push_error("Pawn Action stage manifest failed; using minimal safe fallback")
@@ -435,6 +441,7 @@ func _process(delta: float) -> void:
     _check_victory()
     _mission_session.tick(delta)
     queue_redraw()
+    _impact_layer.queue_redraw()
 
 func _on_player_fired(origin: Vector2, direction: Vector2, shot: Dictionary) -> void:
     _notify_parent("player-fired")
@@ -2849,6 +2856,8 @@ func _impact_surface_at(point: Vector2, hostile: bool) -> String:
 
 func _add_impact_fx(position: Vector2, velocity: Vector2, weapon: String, hostile: bool, surface: String = "neutral") -> void:
     combat_audio.play_impact(hostile, surface, Vector2(player.global_position).distance_to(position))
+    if impact_fx.size() >= ImpactVisual.MAX_EFFECTS:
+        impact_fx.pop_front()
     impact_fx.append({
         "position": position,
         "incoming": velocity.normalized(),
@@ -2857,7 +2866,7 @@ func _add_impact_fx(position: Vector2, velocity: Vector2, weapon: String, hostil
         "surface": surface,
         "seed": randf_range(-1.0, 1.0),
         "age": 0.0,
-        "duration": IMPACT_FX_SECONDS,
+        "duration": ImpactVisual.lifetime(surface, _reduced_motion),
     })
 
 func _update_combat_fx(delta: float) -> void:
@@ -2896,7 +2905,6 @@ func _draw() -> void:
     for projectile in enemy_projectiles:
         _draw_projectile(projectile, true)
 
-    _draw_impacts()
 
 func _draw_projectile(projectile: Dictionary, hostile: bool) -> void:
     var position: Vector2 = projectile["position"]
@@ -2939,7 +2947,7 @@ func _draw_muzzle_flashes() -> void:
 
 func _draw_impacts() -> void:
     for effect in impact_fx:
-        ImpactVisual.draw_effect(self, effect, _reduced_motion)
+        ImpactVisual.draw_effect(_impact_layer, effect, _reduced_motion)
 
 func _draw_pickups() -> void:
     for pickup in pickups:
