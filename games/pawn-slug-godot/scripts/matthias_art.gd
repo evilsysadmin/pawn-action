@@ -397,6 +397,10 @@ var _dead := false
 var _hurt_remaining := 0.0
 var _invuln_remaining := 0.0
 var _muzzle_remaining := 0.0
+const SHOT_LIGHT_SECONDS := 0.075
+const SHOT_LIGHT_STRENGTH := {"pistol": 0.46, "machinegun": 0.34, "shotgun": 0.80, "panzerfaust": 1.0}
+var _shot_light_remaining := 0.0
+var _shot_light_strength := 0.0
 var _muzzle_flash_boost := 1.0
 var _recoil_x := 0.0
 var _recoil_rotation := 0.0
@@ -628,6 +632,7 @@ func set_climb_state(active: bool, progress: float = 0.0) -> void:
     _one_shot_action = ""
     _hold_one_shot = false
     _muzzle_remaining = 0.0
+    _shot_light_remaining = 0.0
     _recoil_x = 0.0
     _recoil_rotation = 0.0
 
@@ -677,6 +682,7 @@ func set_combat_state(hurt_remaining: float, invuln_remaining: float, dead: bool
     _invuln_remaining = maxf(0.0, invuln_remaining)
     _dead = dead
     if _dead:
+        _shot_light_remaining = 0.0
         if _using_full_atlas and _animation_available("die"):
             _fx_root.rotation = 0.0
             _fx_root.position.y = 0.0
@@ -695,6 +701,7 @@ func set_combat_state(hurt_remaining: float, invuln_remaining: float, dead: bool
     _sync_modulate()
 
 func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, crouching: bool, landed_now: bool, vertical_speed: float, facing: float, fired_now: bool) -> void:
+    _shot_light_remaining = maxf(0.0, _shot_light_remaining - delta)
     _facing = -1.0 if facing < 0.0 else 1.0
     _facing_root.scale.x = _facing
     _recover_canonical_atlas_if_needed(delta, on_floor and horizontal_speed_ratio <= 0.08 and not crouching and not fired_now and not _climbing and _one_shot_action.is_empty())
@@ -2416,6 +2423,16 @@ func _sync_aim_feedback() -> void:
         local_aim = Vector2.RIGHT
     _flash.rotation = local_aim.angle()
 
+# Trigger from the real fired signal, not the held input or a rendered frame.
+# Keep the emitted weapon identity even if its last round switches the arsenal.
+func pulse_shot_light(weapon_id: String, reduced_motion: bool) -> void:
+    if reduced_motion or _dead or _climbing:
+        _shot_light_remaining = 0.0
+    else:
+        _shot_light_strength = float(SHOT_LIGHT_STRENGTH.get(weapon_id, 0.46))
+        _shot_light_remaining = SHOT_LIGHT_SECONDS
+    _sync_modulate()
+
 func _sync_modulate() -> void:
     var color := Color.WHITE
     if _dead:
@@ -2427,3 +2444,9 @@ func _sync_modulate() -> void:
         # animation frames are disappearing. Damage feedback stays opaque.
         color = Color(1.0, 0.90, 0.84, 1.0)
     _fx_root.modulate = color
+    # Sprite-only warm tint; no light node, shader, socket or physics changes.
+    # Damage/death presentation always wins, and automatic fire never stacks.
+    var light := 0.0
+    if not _dead and _hurt_remaining <= 0.0 and _invuln_remaining <= 0.0 and not _climbing:
+        light = _shot_light_strength * pow(clampf(_shot_light_remaining / SHOT_LIGHT_SECONDS, 0.0, 1.0), 2.0)
+    _body.self_modulate = Color(1.0 + light * 0.35, 1.0 + light * 0.15, 1.0 - light * 0.10, 1.0)

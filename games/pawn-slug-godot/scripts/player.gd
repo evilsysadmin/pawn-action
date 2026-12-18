@@ -172,6 +172,10 @@ func _ready() -> void:
 func visual_ready() -> bool:
     return _art != null and _art.body_ready()
 
+func pulse_shot_light(weapon_id: String, reduced_motion: bool) -> void:
+    if _art != null:
+        _art.pulse_shot_light(weapon_id, reduced_motion)
+
 func configure_stage(start_x: float, checkpoints: Array) -> void:
     _checkpoint_xs.clear()
     for value in checkpoints:
