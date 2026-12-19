@@ -29,16 +29,16 @@ const CROUCH_PREVIEW_META := "pawn_crouch_preview_v6"
 const CROUCH_PREVIEW_MAX_BYTES := 512 * 1024
 const CROUCH_PREVIEW_FPS := 24.0
 # Review-only vertical pair for the exact current strict-v6 pistol.
-const PISTOL_VERTICAL_PREVIEW_SHA := "667071a578515a922df745f03806d939ae6975d20d5a2df756b1029f94cb24f9"
-const PISTOL_VERTICAL_PREVIEW_PATH := "/art/matthias/pistol_vertical_v1.webp"
+const PISTOL_VERTICAL_PREVIEW_SHA := "e4f63a01920be062900e290a868061193a3cc24f5fe510eab9995ce62b1e8fac"
+const PISTOL_VERTICAL_PREVIEW_PATH := "/art/matthias/pistol_vertical_v2.webp"
 const PISTOL_VERTICAL_PREVIEW_MAX_BYTES := 1024 * 1024
 const PISTOL_VERTICAL_PREVIEW_FPS := 15.0
 const PISTOL_VERTICAL_PREVIEW_BODY_Y := -52.0
 const PISTOL_VERTICAL_PREVIEW_ACTIONS := ["shoot_up", "shoot_down"]
 # Cell-local muzzle aperture coordinates reviewed against this exact SHA.
 const PISTOL_VERTICAL_PREVIEW_MUZZLES := {
-    "shoot_up": [Vector2(144.58, 87.07), Vector2(147.52, 87.07), Vector2(146.18, 91.34), Vector2(146.18, 91.34), Vector2(146.45, 88.67), Vector2(146.98, 88.67), Vector2(146.45, 91.88), Vector2(146.45, 90.81)],
-    "shoot_down": [Vector2(128.80, 206.86), Vector2(127.73, 210.07), Vector2(127.73, 214.35), Vector2(127.46, 210.07), Vector2(128.53, 209.54), Vector2(127.19, 211.14), Vector2(127.46, 214.35), Vector2(128.26, 209.54)],
+    "shoot_up": [Vector2(145.43, 84.94), Vector2(148.14, 84.94), Vector2(147.33, 89.28), Vector2(147.33, 89.28), Vector2(147.87, 86.56), Vector2(148.14, 86.56), Vector2(147.87, 89.82), Vector2(147.87, 88.73)],
+    "shoot_down": [Vector2(128.88, 205.95), Vector2(127.79, 209.21), Vector2(127.25, 213.55), Vector2(127.25, 209.21), Vector2(128.61, 208.66), Vector2(127.25, 210.29), Vector2(127.25, 214.09), Vector2(127.79, 208.66)],
 }
 const HISTORICAL_V9_ATLAS_URLS := {
     "pistol": "https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/matthias/head-integrity-v1/pistol/full/matthias-pistol-head-integrity-v1-24872d1905a9e759.png",
