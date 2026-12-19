@@ -29,8 +29,8 @@ const CROUCH_PREVIEW_META := "pawn_crouch_preview_v6"
 const CROUCH_PREVIEW_MAX_BYTES := 512 * 1024
 const CROUCH_PREVIEW_FPS := 24.0
 # Review-only vertical pair for the exact current strict-v6 pistol.
-const PISTOL_VERTICAL_PREVIEW_SHA := "aed1c9144270c4ffdf0cd28360dc44d9d57a53115c84774e7a09ede288e026db"
-const PISTOL_VERTICAL_PREVIEW_PATH := "/art/matthias/pistol_vertical_v1.png"
+const PISTOL_VERTICAL_PREVIEW_SHA := "667071a578515a922df745f03806d939ae6975d20d5a2df756b1029f94cb24f9"
+const PISTOL_VERTICAL_PREVIEW_PATH := "/art/matthias/pistol_vertical_v1.webp"
 const PISTOL_VERTICAL_PREVIEW_MAX_BYTES := 1024 * 1024
 const PISTOL_VERTICAL_PREVIEW_FPS := 15.0
 const PISTOL_VERTICAL_PREVIEW_BODY_Y := -52.0
@@ -678,7 +678,7 @@ func _admit_pistol_vertical_preview(frames: SpriteFrames, bytes: PackedByteArray
     if context.start(HashingContext.HASH_SHA256) != OK or context.update(bytes) != OK or context.finish().hex_encode() != PISTOL_VERTICAL_PREVIEW_SHA:
         return false
     var image := Image.new()
-    if image.load_png_from_buffer(bytes) != OK or image.get_size() != Vector2i(2048, 512):
+    if image.load_webp_from_buffer(bytes) != OK or image.get_size() != Vector2i(2048, 512):
         return false
     var page := ImageTexture.create_from_image(image)
     var sockets: Dictionary = _full_muzzle_by_weapon["pistol"]
