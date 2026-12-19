@@ -30,7 +30,7 @@ const CROUCH_PREVIEW_MAX_BYTES := 512 * 1024
 const CROUCH_PREVIEW_FPS := 24.0
 # Review-only vertical pair for the exact current strict-v6 pistol.
 const PISTOL_VERTICAL_PREVIEW_SHA := "aed1c9144270c4ffdf0cd28360dc44d9d57a53115c84774e7a09ede288e026db"
-const PISTOL_VERTICAL_PREVIEW_PATH := "/art/matthias/vertical-pistol-v1/pistol.png"
+const PISTOL_VERTICAL_PREVIEW_PATH := "/art/matthias/pistol_vertical_v1.png"
 const PISTOL_VERTICAL_PREVIEW_MAX_BYTES := 1024 * 1024
 const PISTOL_VERTICAL_PREVIEW_FPS := 15.0
 const PISTOL_VERTICAL_PREVIEW_BODY_Y := -52.0

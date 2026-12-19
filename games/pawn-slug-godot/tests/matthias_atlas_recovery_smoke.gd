@@ -377,7 +377,7 @@ func _test_pistol_vertical_preview_admission() -> void:
         frames.add_animation(action)
         frames.add_frame(action, tex)
     var origin := MatthiasArt.CROUCH_PREVIEW_ORIGIN
-    _expect(art._pistol_vertical_preview_url("pistol", origin) == origin + "/art/matthias/vertical-pistol-v1/pistol.png", "pistol preview exact protected path")
+    _expect(art._pistol_vertical_preview_url("pistol", origin) == origin + "/art/matthias/pistol_vertical_v1.png", "pistol preview exact protected path")
     _expect(art._pistol_vertical_preview_url("machinegun", origin).is_empty()
         and art._pistol_vertical_preview_url("pistol", "https://pawnaction.shadowops.dpdns.org").is_empty()
         and art._pistol_vertical_preview_url("pistol", origin + ".invalid").is_empty(),
