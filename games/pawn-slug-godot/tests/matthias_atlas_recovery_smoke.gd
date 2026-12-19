@@ -255,6 +255,7 @@ func _run() -> void:
     stride.queue_free()
 
     _test_directional_shot_origins()
+    _test_pistol_vertical_preview_admission()
 
     # Do not leak synthetic assets or request objects into another test.
     art.queue_free()
@@ -362,3 +363,51 @@ func _test_directional_shot_origins() -> void:
         player._touch_controls = null
         touch.free()
         player.free()
+
+
+func _test_pistol_vertical_preview_admission() -> void:
+    var art := ArtProbe.new()
+    root.add_child(art)
+    var frames := SpriteFrames.new()
+    frames.remove_animation("default")
+    var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+    img.fill(Color.WHITE)
+    var tex := ImageTexture.create_from_image(img)
+    for action in ["idle", "shoot"]:
+        frames.add_animation(action)
+        frames.add_frame(action, tex)
+    var origin := MatthiasArt.CROUCH_PREVIEW_ORIGIN
+    _expect(art._pistol_vertical_preview_url("pistol", origin) == origin + "/art/matthias/vertical-pistol-v1/pistol.png", "pistol preview exact protected path")
+    _expect(art._pistol_vertical_preview_url("machinegun", origin).is_empty()
+        and art._pistol_vertical_preview_url("pistol", "https://pawnaction.shadowops.dpdns.org").is_empty()
+        and art._pistol_vertical_preview_url("pistol", origin + ".invalid").is_empty(),
+        "pistol overlay unavailable to production, lookalike origins, other weapons")
+    MatthiasArt._full_frames_by_weapon["pistol"] = frames
+    MatthiasArt._full_body_y_by_weapon["pistol"] = -52.0
+    MatthiasArt._full_muzzle_by_weapon["pistol"] = {"idle": [Vector2(12,-20)]}
+    _expect(art._claim_pistol_vertical_preview_bank("pistol", origin) == null, "unverified bank rejected")
+    MatthiasArt._v6_sha_by_weapon["pistol"] = "wrong"
+    _expect(art._claim_pistol_vertical_preview_bank("pistol", origin) == null, "wrong base SHA rejected")
+    MatthiasArt._v6_sha_by_weapon["pistol"] = MatthiasArt.V6_ATLAS_SHA256["pistol"]
+    MatthiasArt._full_body_y_by_weapon["pistol"] = -51.0
+    _expect(art._claim_pistol_vertical_preview_bank("pistol", origin) == null, "mismatched base anchor rejected")
+    MatthiasArt._full_body_y_by_weapon["pistol"] = -52.0
+    _expect(art._claim_pistol_vertical_preview_bank("pistol", origin) == frames, "one request for exact base")
+    _expect(art._claim_pistol_vertical_preview_bank("pistol", origin) == null, "duplicate request rejected")
+    var wrong_png := Image.create(2048, 512, false, Image.FORMAT_RGBA8).save_png_to_buffer()
+    _expect(not art._admit_pistol_vertical_preview(frames, PackedByteArray())
+        and not art._admit_pistol_vertical_preview(frames, wrong_png)
+        and not frames.has_animation("shoot_up") and not frames.has_animation("shoot_down")
+        and not MatthiasArt._full_muzzle_by_weapon["pistol"].has("shoot_up"), "bad/missing bytes cannot partially mutate bank")
+    var replacement: SpriteFrames = frames.duplicate(true)
+    MatthiasArt._full_frames_by_weapon["pistol"] = replacement
+    _expect(not art._admit_pistol_vertical_preview(frames, wrong_png)
+        and art._claim_pistol_vertical_preview_bank("pistol", origin) == replacement,
+        "stale bank rejected, replacement eligible once")
+    replacement.add_animation("shoot_up")
+    _expect(not art._admit_pistol_vertical_preview(replacement, wrong_png), "never overwrite authored rows")
+    MatthiasArt._full_frames_by_weapon.erase("pistol")
+    MatthiasArt._full_body_y_by_weapon.erase("pistol")
+    MatthiasArt._full_muzzle_by_weapon.erase("pistol")
+    MatthiasArt._v6_sha_by_weapon.erase("pistol")
+    art.free()
