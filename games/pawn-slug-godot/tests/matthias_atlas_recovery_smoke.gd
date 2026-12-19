@@ -345,6 +345,15 @@ func _test_directional_shot_origins() -> void:
                     and art._muzzle.position.is_equal_approx(expected_socket)
                     and Vector2(launch["origin"]).is_equal_approx(expected_origin),
                     weapon + " launch uses mirrored pose socket " + expected_action)
+                # AnimatedSprite2D advances on the render clock, independently
+                # of the physics tick. The muzzle/flash must follow that frame
+                # immediately, including when a facing root mirrors the sprite.
+                if expected_action in ["shoot_up", "shoot_down"]:
+                    art._body.set_frame_and_progress(1, 0.0)
+                    var next_socket: Vector2 = sockets[expected_action][1]
+                    _expect(art._muzzle.position.is_equal_approx(next_socket)
+                        and art._muzzle.global_position.is_equal_approx(art._fx_root.to_global(next_socket)),
+                        weapon + " frame change updates mirrored socket before physics tick")
                 # Same held trigger with cadence still active cannot replay art or fire.
                 var action_before: String = art._action
                 _expect(not player._update_fire_input(aim) and launches.size() == old_launch_count + 1

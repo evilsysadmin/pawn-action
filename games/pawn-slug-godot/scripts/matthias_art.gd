@@ -2237,7 +2237,13 @@ func _play_one_shot(name: String, hold: bool = false) -> void:
 func _on_body_frame_changed() -> void:
     if _body == null:
         return
-    _apply_body_transform(String(_body.animation), _body.frame)
+    var animation := String(_body.animation)
+    _apply_body_transform(animation, _body.frame)
+    # SpriteFrames advance on the render clock, not the physics tick.
+    # Follow the same authored socket immediately rather than letting the
+    # muzzle/flash trail a frame. Ignore transient callbacks during swaps.
+    if _body_ready and _using_full_atlas and _muzzle != null and _action == animation:
+        _sync_muzzle()
 
 func _apply_body_transform(action: String, frame_index: int) -> void:
     if _v10_ready_by_weapon.has(_rendered_weapon) and V10_ACTIONS.has(action):
