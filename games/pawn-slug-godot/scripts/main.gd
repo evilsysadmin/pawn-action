@@ -2511,14 +2511,19 @@ func _fire_bishop_shell(enemy: Dictionary) -> void:
 
 func _fire_bishop_suppression(enemy: Dictionary, shot_index: int) -> void:
     var lane: Dictionary = BISHOP_SUPPRESSION_LANES[shot_index % BISHOP_SUPPRESSION_LANES.size()]
-    var direction := 1.0 if player.global_position.x > float(enemy["x"]) else -1.0
-    var origin := Vector2(float(enemy["x"]) + direction * 48.0, _floor_y - float(lane["height"]))
+    # Each lane is a destination, not a second invisible firing position.
+    # The tracer and projectile must always originate at the visible muzzle.
+    var origin := _enemy_fire_origin(enemy)
+    var target := Vector2(player.global_position.x, _floor_y - float(lane["height"]))
+    var aim := (target - origin).normalized()
+    if aim.is_zero_approx():
+        aim = Vector2.RIGHT if player.global_position.x > float(enemy["x"]) else Vector2.LEFT
     if not _can_spawn_hostile_shot(origin, "machinegun", 1):
         return
     enemy_projectiles.append({
         "position": origin,
         "visual_origin": origin,
-        "velocity": Vector2(direction * float(lane["speed"]), 0.0),
+        "velocity": aim * float(lane["speed"]),
         "weapon": "machinegun",
         "explosive": false,
     })
