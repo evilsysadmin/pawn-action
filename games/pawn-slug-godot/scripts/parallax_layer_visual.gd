@@ -257,19 +257,31 @@ func _draw_industrial_cloud_deck() -> void:
             )
 
     # A softer low mist bank ties sky to ridge without flattening the horizon.
-    var mist_points := PackedVector2Array([
+    var mist_points := _industrial_mist_polygon(_world_size.x)
+    draw_colored_polygon(mist_points, Color(0.32, 0.39, 0.44, 0.040 * _intensity))
+
+# The title screen is narrower than a mission. Only include authored peaks
+# before the right edge, so the closing edge cannot cross back through them.
+static func _industrial_mist_polygon(world_width: float) -> PackedVector2Array:
+    var right := maxf(1.0, world_width) + 120.0
+    var points := PackedVector2Array([
         Vector2(-120.0, 286.0),
+    ])
+    var peaks := [
         Vector2(340.0, 268.0),
         Vector2(760.0, 282.0),
         Vector2(1180.0, 260.0),
         Vector2(1640.0, 278.0),
         Vector2(2100.0, 266.0),
         Vector2(2600.0, 284.0),
-        Vector2(_world_size.x + 120.0, 272.0),
-        Vector2(_world_size.x + 120.0, 338.0),
-        Vector2(-120.0, 338.0),
-    ])
-    draw_colored_polygon(mist_points, Color(0.32, 0.39, 0.44, 0.040 * _intensity))
+    ]
+    for peak in peaks:
+        if peak.x < right:
+            points.append(peak)
+    points.append(Vector2(right, 272.0))
+    points.append(Vector2(right, 338.0))
+    points.append(Vector2(-120.0, 338.0))
+    return points
 
 func _ensure_industrial_far_art() -> void:
     if _industrial_far_art != null:
