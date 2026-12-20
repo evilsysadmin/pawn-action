@@ -1,6 +1,20 @@
 extends Node2D
 
 const MatthiasMotion := preload("res://scripts/matthias_motion.gd")
+const DIAGONAL_PREVIEW_META := "pawn_pistol_diagonal_preview_v1"
+# Both layers use their own local vertex coordinates, so the cut is independent
+# of atlas UVs and keeps the original unmodified frames in GPU memory.
+const STRIDE_CLIP_SHADER := """
+shader_type canvas_item;
+uniform float cut_y = 0.0;
+uniform bool upper = true;
+varying float sprite_y;
+void vertex() { sprite_y = VERTEX.y; }
+void fragment() {
+    if ((upper && sprite_y > cut_y) || (!upper && sprite_y <= cut_y)) discard;
+}
+"""
+const STRIDE_SEAM_Y := -24.0
 
 # Pawn Slug Matthias stays 2D. Godot owns the animation runtime: authored raster
 # sheets are sliced into SpriteFrames and AnimatedSprite2D plays them directly.
@@ -432,6 +446,9 @@ var _facing_root: Node2D
 var _fx_root: Node2D
 var _weapon_root: Node2D
 var _body: AnimatedSprite2D
+var _directional_legs: AnimatedSprite2D
+var _upper_clip: ShaderMaterial
+var _lower_clip: ShaderMaterial
 var _muzzle: Marker2D
 var _flash: Polygon2D
 var _master_request: HTTPRequest
@@ -713,6 +730,8 @@ func _admit_pistol_vertical_preview(frames: SpriteFrames, bytes: PackedByteArray
             var pixel: Vector2 = muzzles[action][i]
             offsets.append((pixel - Vector2(128.0, 128.0)) * BODY_SCALE + Vector2(0.0, PISTOL_VERTICAL_PREVIEW_BODY_Y))
         sockets[action] = offsets
+    if diagonal:
+        frames.set_meta(DIAGONAL_PREVIEW_META, true)
     return true
 
 func _install_canonical_if_selected(weapon_id: String) -> void:
@@ -764,6 +783,7 @@ func set_weapon(kind: String) -> void:
     var next := kind if SOURCE_RECTS.has(kind) else "pistol"
     if next == _weapon and _body_ready and _rendered_weapon == next:
         return
+    _hide_directional_legs()
     _weapon = next
     _canonical_recovery_idle = 0.0
     _one_shot_action = ""
@@ -806,6 +826,7 @@ func set_combat_state(hurt_remaining: float, invuln_remaining: float, dead: bool
     _invuln_remaining = maxf(0.0, invuln_remaining)
     _dead = dead
     if _dead:
+        _hide_directional_legs()
         if _using_full_atlas and _animation_available("die"):
             _fx_root.rotation = 0.0
             _fx_root.position.y = 0.0
@@ -824,11 +845,15 @@ func set_combat_state(hurt_remaining: float, invuln_remaining: float, dead: bool
     _sync_modulate()
 
 func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, crouching: bool, landed_now: bool, vertical_speed: float, facing: float, fired_now: bool) -> void:
+    var carried_stride := _locomotion_phase() if _action in ["walk", "run"] and _animation_available(_action) else -1.0
+    if _directional_legs != null and _directional_legs.visible:
+        carried_stride = _directional_legs_phase()
     _facing = -1.0 if facing < 0.0 else 1.0
     _facing_root.scale.x = _facing
     _recover_canonical_atlas_if_needed(delta, on_floor and horizontal_speed_ratio <= 0.08 and not crouching and not fired_now and not _climbing and _one_shot_action.is_empty())
 
     if _climbing and _body_ready and not _dead:
+        _hide_directional_legs()
         _apply_climb_visual()
         _muzzle_remaining = 0.0
         _flash.visible = false
@@ -898,10 +923,11 @@ func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, 
                     _action in ["walk", "run", "crouch_walk"]
                     and next in ["walk", "run", "crouch_walk"]
                 )
-                var stride_phase := _locomotion_phase() if preserve_stride_phase else 0.0
+                var resume_stride := next in ["walk", "run"] and carried_stride >= 0.0
+                var stride_phase := _locomotion_phase() if preserve_stride_phase else (carried_stride if resume_stride else 0.0)
                 _action = next
                 _play_action()
-                if preserve_stride_phase:
+                if preserve_stride_phase or resume_stride:
                     _restore_locomotion_phase(stride_phase)
             if _action in ["walk", "run", "crouch_walk"]:
                 _sync_locomotion_playback(horizontal_speed_ratio)
@@ -950,9 +976,69 @@ func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, 
     if not _dead and _action != "walk" and _action != "run":
         _fx_root.position.y = 0.0
     _fx_root.scale = _fx_root.scale.lerp(Vector2.ONE, minf(1.0, 12.0 * delta))
+    _sync_directional_legs(horizontal_speed_ratio, on_floor, crouching, carried_stride)
     _sync_muzzle()
     _sync_modulate()
     _flash.visible = _muzzle_remaining > 0.0 and _body_ready and not _dead
+
+func _directional_legs_phase() -> float:
+    if _directional_legs == null or _directional_legs.sprite_frames == null:
+        return 0.0
+    var count := _directional_legs.sprite_frames.get_frame_count(_directional_legs.animation)
+    if count <= 0:
+        return 0.0
+    return fposmod((float(_directional_legs.frame) + _directional_legs.frame_progress) / float(count), 1.0)
+
+func _hide_directional_legs() -> void:
+    if _directional_legs != null:
+        _directional_legs.visible = false
+        _directional_legs.stop()
+    if _body != null and _body.material == _upper_clip:
+        _body.material = null
+
+func _sync_directional_legs(speed: float, on_floor: bool, crouching: bool, carried_phase: float) -> void:
+    if _directional_legs == null or _body == null:
+        return
+    var frames := _body.sprite_frames
+    var eligible := (
+        _body_ready and not _dead and _hurt_remaining <= 0.0
+        and on_floor and not crouching and speed > 0.08
+        and _rendered_weapon == "pistol" and _v6_sha_by_weapon.has("pistol")
+        and frames != null and frames.has_meta(DIAGONAL_PREVIEW_META)
+        and _one_shot_action in ["shoot_diag_up", "shoot_diag_down"]
+    )
+    if not eligible:
+        _hide_directional_legs()
+        return
+
+    var action := "run" if speed > RUN_ENTER_SPEED_RATIO else "walk"
+    if _directional_legs.visible and _directional_legs.animation == "run" and speed > RUN_EXIT_SPEED_RATIO:
+        action = "run"
+    if not frames.has_animation(action) or frames.get_frame_count(action) <= 1:
+        _hide_directional_legs()
+        return
+    var changed := not _directional_legs.visible or _directional_legs.sprite_frames != frames or _directional_legs.animation != action
+    if changed:
+        var phase := _directional_legs_phase() if _directional_legs.visible else maxf(0.0, carried_phase)
+        _directional_legs.sprite_frames = frames
+        _directional_legs.play(action)
+        var frame_position := fposmod(phase, 1.0) * float(frames.get_frame_count(action))
+        _directional_legs.set_frame_and_progress(int(floor(frame_position)), frame_position - floor(frame_position))
+    var ratio := clampf(speed, 0.0, 1.0)
+    var cycle_hz := WALK_CYCLE_HZ_MIN
+    if action == "run":
+        var run_t := clampf((ratio - RUN_EXIT_SPEED_RATIO) / maxf(0.001, 1.0 - RUN_EXIT_SPEED_RATIO), 0.0, 1.0)
+        cycle_hz = lerpf(RUN_CYCLE_HZ_MIN, RUN_CYCLE_HZ_MAX, smoothstep(0.0, 1.0, run_t))
+    else:
+        var walk_t := clampf(ratio / RUN_ENTER_SPEED_RATIO, 0.0, 1.0)
+        cycle_hz = lerpf(WALK_CYCLE_HZ_MIN, WALK_CYCLE_HZ_MAX, smoothstep(0.0, 1.0, walk_t))
+    _directional_legs.speed_scale = float(frames.get_frame_count(action)) * cycle_hz / maxf(0.001, frames.get_animation_speed(action))
+    _directional_legs.position = Vector2(0.0, float(_full_body_y_by_weapon.get("pistol", PISTOL_VERTICAL_PREVIEW_BODY_Y)))
+    _directional_legs.scale = Vector2(BODY_SCALE, BODY_SCALE)
+    _upper_clip.set_shader_parameter("cut_y", (STRIDE_SEAM_Y - _body.position.y) / _body.scale.y)
+    _lower_clip.set_shader_parameter("cut_y", (STRIDE_SEAM_Y - _directional_legs.position.y) / _directional_legs.scale.y)
+    _body.material = _upper_clip
+    _directional_legs.visible = true
 
 func _shoot_action_for_state(on_floor: bool, crouching: bool, locomoting_now: bool) -> String:
     if not _using_full_atlas:
@@ -1055,6 +1141,22 @@ func _build_nodes() -> void:
     _body.animation_finished.connect(_on_animation_finished)
     _body.frame_changed.connect(_on_body_frame_changed)
     _fx_root.add_child(_body)
+
+    _directional_legs = AnimatedSprite2D.new()
+    _directional_legs.name = "DirectionalStride"
+    _directional_legs.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+    _directional_legs.visible = false
+    _directional_legs.z_index = -1
+    _fx_root.add_child(_directional_legs)
+    var clip_shader := Shader.new()
+    clip_shader.code = STRIDE_CLIP_SHADER
+    _upper_clip = ShaderMaterial.new()
+    _upper_clip.shader = clip_shader
+    _upper_clip.set_shader_parameter("upper", true)
+    _lower_clip = ShaderMaterial.new()
+    _lower_clip.shader = clip_shader
+    _lower_clip.set_shader_parameter("upper", false)
+    _directional_legs.material = _lower_clip
 
     _weapon_root = Node2D.new()
     _weapon_root.name = "WeaponRoot"
