@@ -394,7 +394,14 @@ func _test_pistol_vertical_preview_admission() -> void:
     MatthiasArt._full_body_y_by_weapon["pistol"] = -52.0
     _expect(art._claim_pistol_vertical_preview_bank("pistol", origin) == frames, "one request for exact base")
     _expect(art._claim_pistol_vertical_preview_bank("pistol", origin) == null, "duplicate request rejected")
+    _expect(art._pistol_vertical_preview_url("pistol", origin, true) == origin + "/art/matthias/pistol_diagonal_v1.webp", "diagonal exact protected path")
+    _expect(art._pistol_vertical_preview_url("machinegun", origin, true).is_empty()
+        and art._pistol_vertical_preview_url("pistol", origin + ".invalid", true).is_empty(), "diagonal uses same strict origin and weapon gates")
+    _expect(art._claim_pistol_vertical_preview_bank("pistol", origin, true) == frames
+        and art._claim_pistol_vertical_preview_bank("pistol", origin, true) == null, "independent diagonal claim once on same bank")
     var wrong_png := Image.create(2048, 512, false, Image.FORMAT_RGBA8).save_png_to_buffer()
+    _expect(not art._admit_pistol_vertical_preview(frames, wrong_png, true)
+        and not frames.has_animation("shoot_diag_up") and not frames.has_animation("shoot_diag_down"), "diagonal invalid bytes rejected atomically")
     _expect(not art._admit_pistol_vertical_preview(frames, PackedByteArray())
         and not art._admit_pistol_vertical_preview(frames, wrong_png)
         and not frames.has_animation("shoot_up") and not frames.has_animation("shoot_down")
@@ -404,7 +411,12 @@ func _test_pistol_vertical_preview_admission() -> void:
     _expect(not art._admit_pistol_vertical_preview(frames, wrong_png)
         and art._claim_pistol_vertical_preview_bank("pistol", origin) == replacement,
         "stale bank rejected, replacement eligible once")
+    _expect(not art._admit_pistol_vertical_preview(frames, wrong_png, true)
+        and art._claim_pistol_vertical_preview_bank("pistol", origin, true) == replacement, "diagonal replacement claim independent")
     replacement.add_animation("shoot_up")
+    _expect(art._pistol_vertical_base_matches(replacement, true), "vertical row does not prevent diagonal admission")
+    replacement.add_animation("shoot_diag_up")
+    _expect(not art._pistol_vertical_base_matches(replacement, true), "diagonal authored rows never overwritten")
     _expect(not art._admit_pistol_vertical_preview(replacement, wrong_png), "never overwrite authored rows")
     MatthiasArt._full_frames_by_weapon.erase("pistol")
     MatthiasArt._full_body_y_by_weapon.erase("pistol")

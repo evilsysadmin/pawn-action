@@ -40,6 +40,14 @@ const PISTOL_VERTICAL_PREVIEW_MUZZLES := {
     "shoot_up": [Vector2(145.43, 84.94), Vector2(148.14, 84.94), Vector2(147.33, 89.28), Vector2(147.33, 89.28), Vector2(147.87, 86.56), Vector2(148.14, 86.56), Vector2(147.87, 89.82), Vector2(147.87, 88.73)],
     "shoot_down": [Vector2(128.88, 205.95), Vector2(127.79, 209.21), Vector2(127.25, 213.55), Vector2(127.25, 209.21), Vector2(128.61, 208.66), Vector2(127.25, 210.29), Vector2(127.25, 214.09), Vector2(127.79, 208.66)],
 }
+# Independent diagonal pair: same strict-v6 bank, separate immutable WebP.
+const PISTOL_DIAGONAL_PREVIEW_SHA := "425c047ba2f7e98e1d4e5f4903aff2b69c95c1fc7b0ad3ab1809c350d6d31d85"
+const PISTOL_DIAGONAL_PREVIEW_PATH := "/art/matthias/pistol_diagonal_v1.webp"
+const PISTOL_DIAGONAL_PREVIEW_ACTIONS := ["shoot_diag_up", "shoot_diag_down"]
+const PISTOL_DIAGONAL_PREVIEW_MUZZLES := {
+    "shoot_diag_up": [Vector2(175.13, 89.05), Vector2(172.70, 85.27), Vector2(174.05, 76.10), Vector2(173.51, 68.55), Vector2(174.05, 72.87), Vector2(172.16, 77.18), Vector2(174.05, 85.81), Vector2(173.51, 90.13)],
+    "shoot_diag_down": [Vector2(170.00, 174.28), Vector2(170.27, 169.43), Vector2(169.19, 154.86), Vector2(169.46, 169.43), Vector2(169.19, 169.97), Vector2(169.73, 170.50), Vector2(170.27, 174.28), Vector2(169.73, 172.66)],
+}
 const HISTORICAL_V9_ATLAS_URLS := {
     "pistol": "https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/matthias/head-integrity-v1/pistol/full/matthias-pistol-head-integrity-v1-24872d1905a9e759.png",
     "machinegun": "https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/matthias/head-integrity-v1/machinegun/full/matthias-machinegun-head-integrity-v1-de925d7487334e37.png",
@@ -443,6 +451,7 @@ var _canonical_recovery_attempted: Dictionary = {}
 var _canonical_recovery_idle := 0.0
 var _crouch_preview_attempted: Dictionary = {}
 var _pistol_vertical_preview_attempted := 0
+var _pistol_diagonal_preview_attempted := 0
 
 func _ready() -> void:
     _build_nodes()
@@ -515,6 +524,7 @@ func _admit_v6_bank(image: Image, bytes: PackedByteArray, weapon_id: String) -> 
     if is_inside_tree():
         call_deferred("_ensure_crouch_preview", weapon_id)
         call_deferred("_ensure_pistol_vertical_preview", weapon_id)
+        call_deferred("_ensure_pistol_vertical_preview", weapon_id, true)
     return true
 
 func _crouch_preview_url(weapon_id: String, origin: String) -> String:
@@ -600,12 +610,12 @@ func _admit_crouch_preview(weapon_id: String, frames: SpriteFrames, bytes: Packe
     frames.set_meta(CROUCH_PREVIEW_META, true)
     return true
 
-func _pistol_vertical_preview_url(weapon_id: String, origin: String) -> String:
+func _pistol_vertical_preview_url(weapon_id: String, origin: String, diagonal: bool = false) -> String:
     if weapon_id != "pistol" or origin != CROUCH_PREVIEW_ORIGIN:
         return ""
-    return origin + PISTOL_VERTICAL_PREVIEW_PATH
+    return origin + (PISTOL_DIAGONAL_PREVIEW_PATH if diagonal else PISTOL_VERTICAL_PREVIEW_PATH)
 
-func _pistol_vertical_base_matches(frames: SpriteFrames) -> bool:
+func _pistol_vertical_base_matches(frames: SpriteFrames, diagonal: bool = false) -> bool:
     if frames == null or _full_frames_by_weapon.get("pistol") != frames:
         return false
     if String(_v6_sha_by_weapon.get("pistol", "")) != String(V6_ATLAS_SHA256["pistol"]):
@@ -617,31 +627,36 @@ func _pistol_vertical_base_matches(frames: SpriteFrames) -> bool:
     var sockets: Dictionary = _full_muzzle_by_weapon.get("pistol", {})
     if sockets.is_empty():
         return false
-    for action in PISTOL_VERTICAL_PREVIEW_ACTIONS:
+    for action in (PISTOL_DIAGONAL_PREVIEW_ACTIONS if diagonal else PISTOL_VERTICAL_PREVIEW_ACTIONS):
         if frames.has_animation(action) or sockets.has(action):
             return false
     return true
 
-func _claim_pistol_vertical_preview_bank(weapon_id: String, origin: String) -> SpriteFrames:
-    if _pistol_vertical_preview_url(weapon_id, origin).is_empty():
+func _claim_pistol_vertical_preview_bank(weapon_id: String, origin: String, diagonal: bool = false) -> SpriteFrames:
+    if _pistol_vertical_preview_url(weapon_id, origin, diagonal).is_empty():
         return null
     var frames: SpriteFrames = _full_frames_by_weapon.get("pistol")
-    if not _pistol_vertical_base_matches(frames):
+    if not _pistol_vertical_base_matches(frames, diagonal):
         return null
     var bank_id := frames.get_instance_id()
-    if _pistol_vertical_preview_attempted == bank_id:
-        return null
-    _pistol_vertical_preview_attempted = bank_id
+    if diagonal:
+        if _pistol_diagonal_preview_attempted == bank_id:
+            return null
+        _pistol_diagonal_preview_attempted = bank_id
+    else:
+        if _pistol_vertical_preview_attempted == bank_id:
+            return null
+        _pistol_vertical_preview_attempted = bank_id
     return frames
 
-func _ensure_pistol_vertical_preview(weapon_id: String) -> void:
+func _ensure_pistol_vertical_preview(weapon_id: String, diagonal: bool = false) -> void:
     if weapon_id != "pistol" or not OS.has_feature("web") or not is_inside_tree():
         return
     var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
     if bridge == null:
         return
     var origin := str(bridge.currentOrigin())
-    var frames := _claim_pistol_vertical_preview_bank(weapon_id, origin)
+    var frames := _claim_pistol_vertical_preview_bank(weapon_id, origin, diagonal)
     if frames == null:
         return
     var request := HTTPRequest.new()
@@ -649,41 +664,43 @@ func _ensure_pistol_vertical_preview(weapon_id: String) -> void:
     request.max_redirects = 0
     request.body_size_limit = PISTOL_VERTICAL_PREVIEW_MAX_BYTES
     add_child(request)
-    request.request_completed.connect(_on_pistol_vertical_preview_loaded.bind(frames, request), CONNECT_ONE_SHOT)
-    var error := request.request(_pistol_vertical_preview_url(weapon_id, origin))
+    request.request_completed.connect(_on_pistol_vertical_preview_loaded.bind(frames, request, diagonal), CONNECT_ONE_SHOT)
+    var error := request.request(_pistol_vertical_preview_url(weapon_id, origin, diagonal))
     if error != OK:
         request.queue_free()
-        print("Matthias pistol vertical preview unavailable: request_error=%d" % error)
+        print("Matthias pistol %s preview unavailable: request_error=%d" % ["diagonal" if diagonal else "vertical", error])
 
-func _on_pistol_vertical_preview_loaded(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, frames: SpriteFrames, request: HTTPRequest) -> void:
+func _on_pistol_vertical_preview_loaded(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, frames: SpriteFrames, request: HTTPRequest, diagonal: bool = false) -> void:
     request.queue_free()
-    if not _pistol_vertical_base_matches(frames):
+    if not _pistol_vertical_base_matches(frames, diagonal):
         return
     if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-        print("Matthias pistol vertical preview unavailable: result=%d http=%d" % [result, code])
+        print("Matthias pistol %s preview unavailable: result=%d http=%d" % ["diagonal" if diagonal else "vertical", result, code])
         return
-    if _admit_pistol_vertical_preview(frames, bytes):
-        print("Matthias staging pistol vertical preview installed")
+    if _admit_pistol_vertical_preview(frames, bytes, diagonal):
+        print("Matthias staging pistol %s preview installed" % ("diagonal" if diagonal else "vertical"))
     else:
-        print("Matthias pistol vertical preview unavailable: rejected pinned pair")
+        print("Matthias pistol %s preview unavailable: rejected pinned pair" % ("diagonal" if diagonal else "vertical"))
 
-func _admit_pistol_vertical_preview(frames: SpriteFrames, bytes: PackedByteArray) -> bool:
+func _admit_pistol_vertical_preview(frames: SpriteFrames, bytes: PackedByteArray, diagonal: bool = false) -> bool:
     # All checks before modifying the admitted base. A partial response, another
     # weapon, historical bank, replaced bank or duplicate cannot install rows.
-    if not _pistol_vertical_base_matches(frames):
+    if not _pistol_vertical_base_matches(frames, diagonal):
         return false
     if bytes.is_empty() or bytes.size() > PISTOL_VERTICAL_PREVIEW_MAX_BYTES:
         return false
     var context := HashingContext.new()
-    if context.start(HashingContext.HASH_SHA256) != OK or context.update(bytes) != OK or context.finish().hex_encode() != PISTOL_VERTICAL_PREVIEW_SHA:
+    if context.start(HashingContext.HASH_SHA256) != OK or context.update(bytes) != OK or context.finish().hex_encode() != (PISTOL_DIAGONAL_PREVIEW_SHA if diagonal else PISTOL_VERTICAL_PREVIEW_SHA):
         return false
     var image := Image.new()
     if image.load_webp_from_buffer(bytes) != OK or image.get_size() != Vector2i(2048, 512):
         return false
     var page := ImageTexture.create_from_image(image)
     var sockets: Dictionary = _full_muzzle_by_weapon["pistol"]
-    for row in range(PISTOL_VERTICAL_PREVIEW_ACTIONS.size()):
-        var action: String = PISTOL_VERTICAL_PREVIEW_ACTIONS[row]
+    var actions: Array = PISTOL_DIAGONAL_PREVIEW_ACTIONS if diagonal else PISTOL_VERTICAL_PREVIEW_ACTIONS
+    var muzzles: Dictionary = PISTOL_DIAGONAL_PREVIEW_MUZZLES if diagonal else PISTOL_VERTICAL_PREVIEW_MUZZLES
+    for row in range(actions.size()):
+        var action: String = actions[row]
         frames.add_animation(action)
         frames.set_animation_loop(action, false)
         frames.set_animation_speed(action, PISTOL_VERTICAL_PREVIEW_FPS)
@@ -693,7 +710,7 @@ func _admit_pistol_vertical_preview(frames: SpriteFrames, bytes: PackedByteArray
             texture.atlas = page
             texture.region = Rect2(i * 256, row * 256, 256, 256)
             frames.add_frame(action, texture)
-            var pixel: Vector2 = PISTOL_VERTICAL_PREVIEW_MUZZLES[action][i]
+            var pixel: Vector2 = muzzles[action][i]
             offsets.append((pixel - Vector2(128.0, 128.0)) * BODY_SCALE + Vector2(0.0, PISTOL_VERTICAL_PREVIEW_BODY_Y))
         sockets[action] = offsets
     return true
@@ -1095,6 +1112,7 @@ func _begin_background_atlas_warmup() -> void:
             # Previously cached banks also need their optional gait warmed.
             call_deferred("_ensure_crouch_preview", weapon_id)
             call_deferred("_ensure_pistol_vertical_preview", weapon_id)
+            call_deferred("_ensure_pistol_vertical_preview", weapon_id, true)
 
     _start_next_background_full_bank()
 
@@ -2239,6 +2257,7 @@ func _install_frames(frames: SpriteFrames, authored_full: bool) -> void:
     if authored_full and _v6_sha_by_weapon.has(_rendered_weapon):
         call_deferred("_ensure_crouch_preview", _rendered_weapon)
         call_deferred("_ensure_pistol_vertical_preview", _rendered_weapon)
+        call_deferred("_ensure_pistol_vertical_preview", _rendered_weapon, true)
     if (
         authored_full
         and v9_ready
