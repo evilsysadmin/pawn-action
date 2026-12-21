@@ -39,6 +39,10 @@ page.on('console', message => {
   }
 });
 await page.addInitScript(() => {
+  // Isolate touchscreen mechanics from real combat during this one mobile
+  // capture. The separate persistence and gameplay runs keep the full squad.
+  window.__pawnSlugVisualProbeX = 110;
+  window.__pawnSlugVisualProbeCalmRadius = 1800;
   window.__pawnActionEvents = [];
   window.__pawnActionEvalViolations = [];
   window.addEventListener('securitypolicyviolation', event => {
