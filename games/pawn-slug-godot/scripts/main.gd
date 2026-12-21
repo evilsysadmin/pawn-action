@@ -1569,15 +1569,9 @@ func _update_explosion_fx(delta: float) -> void:
         else:
             explosion_fx[index] = effect
 
-func _initial_enemy_reaction(spawn_x: float, index: int) -> float:
-    if spawn_x < 900.0:
-        return 0.75
-    if spawn_x < 1220.0:
-        return 0.55
-    if spawn_x < 1420.0:
-        return 0.42
-    if spawn_x < 1600.0:
-        return 0.32
+func _initial_enemy_reaction(_spawn_x: float, index: int) -> float:
+    # The five-second truce is the only opening protection. Once it ends,
+    # stagger nearby soldiers slightly without a slower positional zone.
     return 0.10 + float(index % 4) * 0.055
 
 

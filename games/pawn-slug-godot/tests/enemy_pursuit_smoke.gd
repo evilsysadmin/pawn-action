@@ -35,6 +35,7 @@ func _run() -> void:
     var min_x := start_x
     var opening_shots := 0
     var later_shots := 0
+    var first_movement_tick := -1
     for i in range(600):
         game._hostile_fire_gap_remaining = maxf(0.0, game._hostile_fire_gap_remaining - DT)
         game._hostile_grace_remaining = maxf(0.0, game._hostile_grace_remaining - DT)
@@ -46,9 +47,12 @@ func _run() -> void:
         else:
             later_shots += game.enemy_projectiles.size()
         min_x = minf(min_x, float(game.enemies[0]["x"]))
+        if first_movement_tick < 0 and min_x < start_x - 0.01:
+            first_movement_tick = i
     print("PURSUIT start=", start_x, " nearest=", min_x, " opening_shots=", opening_shots, " later_shots=", later_shots)
     expect(opening_shots == 0, "opening truce must prohibit hostile fire")
     expect(later_shots > 0, "first soldier must attack after the truce")
+    expect(first_movement_tick >= 298 and first_movement_tick < 330, "soldier reacts promptly after the five-second truce")
     expect(min_x < start_x - 80.0, "first soldier must pursue a stationary player in the opening")
     game.player.free(); game.free()
 
