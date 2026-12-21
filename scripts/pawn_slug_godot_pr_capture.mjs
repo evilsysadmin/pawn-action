@@ -73,7 +73,7 @@ await page.addInitScript(() => {
     params.get('visualProbe') === '1' ? traversalProbes[stage] ?? null : null;
   // Separate non-combat sprite review from the unmodified encounter overview.
   // Existing local capture bridge only; normal runtime and staging are unchanged.
-  window.__pawnSlugVisualProbeCalmRadius = pickupProbe ? 1000 : motionProbe ? 1800 : jumpProbe ? 950 : null;
+  window.__pawnSlugVisualProbeCalmRadius = pickupProbe ? 1000 : (motionProbe || jumpProbe) ? 1800 : null;
   window.__pawnSlugVisualProbeWeapon = params.get('weaponProbe') || '';
   window.addEventListener('message', (event) => {
     const data = event.data;
@@ -479,7 +479,9 @@ const jumpProof = {
 };
 
 // Legacy-compatible real pistol jump from the stationary x=110 initial lane.
-const matchedJumpStage = await loadStage(detailedStage);
+// Isolate animation review using the same real x=110 jump probe as the SMG
+// capture. The unmodified encounter is captured and tested separately.
+const matchedJumpStage = await loadStage(detailedStage, { jumpProbe: true });
 const matchedPistolJumpProof = await captureMatchedPistolJump(
   page, outputDir, { eventKey: '__pawnSlugCaptureEvents', source: 'current' },
 );
