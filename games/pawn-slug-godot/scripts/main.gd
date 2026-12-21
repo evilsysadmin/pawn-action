@@ -26,7 +26,7 @@ const STAGE_CATALOG := ["industrial_front_v1", "harbor_raid_v1", "alpine_fortres
 const VIEW_SIZE := Vector2(1280.0, 720.0)
 const PICKUP_RADIUS_X := 44.0
 const ENEMY_AGGRO_RANGE := 1380.0
-const START_HOSTILE_GRACE_SECONDS := 5.0
+const START_HOSTILE_GRACE_SECONDS := 2.0
 const RESPAWN_HOSTILE_GRACE_SECONDS := 1.10
 const ENEMY_DISENGAGE_RANGE := 1850.0
 const GUNFIRE_HEARING_RANGE := 1550.0
@@ -1571,7 +1571,7 @@ func _update_explosion_fx(delta: float) -> void:
             explosion_fx[index] = effect
 
 func _initial_enemy_reaction(_spawn_x: float, index: int) -> float:
-    # The five-second truce is the only opening protection. Once it ends,
+    # The two-second truce is the only opening protection. Once it ends,
     # stagger nearby soldiers slightly without a slower positional zone.
     return 0.10 + float(index % 4) * 0.055
 
