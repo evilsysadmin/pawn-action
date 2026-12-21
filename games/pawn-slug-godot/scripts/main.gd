@@ -1884,15 +1884,14 @@ func _update_enemies(delta: float) -> void:
         if (
             can_act
             and float(enemy["cooldown"]) <= 0.0
-            and String(enemy.get("traversal_mode", "ground")) != "ladder"
+            and _hostile_fire_gap_remaining <= 0.0
             and bool(enemy.get("ai_visible", true))
-            and (
-                not _enemy_is_traversal_mobile(type)
-                or String(enemy.get("ai_intent", EnemyUtilityAI.INTENT_SHOOT)) == EnemyUtilityAI.INTENT_SHOOT
-            )
+            and abs_distance <= float(ENEMY_FIRE_PROFILES[String(enemy["weapon"])]["range"]) + float(stats["width"])
         ):
-            _try_enemy_fire(enemy)
-            enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
+            # Movement and aiming are independent: a visible target in range
+            # may be fired on while the soldier advances or traverses terrain.
+            if _try_enemy_fire(enemy):
+                enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
         enemies[index] = enemy
 
 func _enemy_is_traversal_mobile(type: String) -> bool:
@@ -2430,9 +2429,9 @@ func _update_bishop(enemy: Dictionary, delta: float, distance: float, distance_x
         var regular_fire_clear := not suppression_charging and float(enemy["shell_cooldown"]) > BISHOP_SHELL_TELEGRAPH
         if regular_fire_clear:
             enemy["cooldown"] = maxf(0.0, float(enemy["cooldown"]) - delta)
-            if float(enemy["cooldown"]) <= 0.0:
-                _try_enemy_fire(enemy)
-                enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
+            if float(enemy["cooldown"]) <= 0.0 and _hostile_fire_gap_remaining <= 0.0:
+                if _try_enemy_fire(enemy):
+                    enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
 
         if shell_clear_for_suppression and distance < BISHOP_SUPPRESSION_RANGE and float(enemy["suppression_cooldown"]) <= 0.0:
             enemy["suppression_shots"] = BISHOP_SUPPRESSION_SHOTS
@@ -2560,7 +2559,7 @@ func _update_boss(delta: float) -> void:
         if boss_visual != null:
             boss_visual.set_shell_telegraph(0.01)
 
-func _try_enemy_fire(enemy: Dictionary) -> void:
+func _try_enemy_fire(enemy: Dictionary) -> bool:
     var weapon := String(enemy["weapon"])
     var profile: Dictionary = ENEMY_FIRE_PROFILES[weapon]
     var origin: Vector2 = _enemy_fire_origin(enemy)
@@ -2570,14 +2569,14 @@ func _try_enemy_fire(enemy: Dictionary) -> void:
     var target := Vector2(player.global_position.x, clampf(origin.y, hitbox.position.y + 4.0, hitbox.end.y - 4.0))
     var level_shot := is_equal_approx(target.y, origin.y)
     if _platform_blocks_line(origin, target):
-        return
+        return false
     var target_delta: Vector2 = target - origin
     var distance: float = target_delta.length()
     var pellets := maxi(1, int(profile["pellets"]))
     if distance > float(profile["range"]) or distance < float(profile["min_range"]):
-        return
+        return false
     if not _can_spawn_hostile_shot(origin, weapon, pellets):
-        return
+        return false
     var base_direction: Vector2 = target_delta.normalized()
     var spread := float(profile["spread"])
     if level_shot and weapon != "shotgun":
@@ -2604,6 +2603,7 @@ func _try_enemy_fire(enemy: Dictionary) -> void:
     var visual = enemy_visuals.get(String(enemy["id"]))
     if visual != null:
         visual.play_fire()
+    return true
 
 func _fire_boss(explosive: bool) -> bool:
     if boss_visual == null or player.dead or player.is_game_over:

@@ -84,5 +84,24 @@ func _run() -> void:
     for i in range(shots.size()):
         expect(shots[i] >= 2, "each soldier must sustain attacks instead of waiting indefinitely: %d" % i)
     game.player.free(); game.free()
+
+    game = runtime_at(1000.0)
+    game._obstacles.clear(); game._platforms.clear()
+    game._hostile_grace_remaining = 0.0
+    var approaching: Dictionary = game._enemy_from_spawn({"x": 1450.0, "type": "pawn"}, 0, "approach")
+    approaching["weapon"] = "pistol"
+    approaching["reaction"] = 0.0
+    approaching["cooldown"] = 0.0
+    game.enemies.append(approaching)
+    game._update_enemies(DT)
+    expect(float(approaching["x"]) < 1450.0, "soldier advances toward a visible target")
+    expect(game.enemy_projectiles.size() > 0, "soldier fires immediately while advancing when target is in range")
+    game.enemy_projectiles.clear()
+    game._hostile_fire_gap_remaining = 0.0
+    approaching["cooldown"] = 0.0
+    game._obstacles.append(Rect2(1200.0, 400.0, 60.0, 210.0))
+    game._update_enemies(DT)
+    expect(game.enemy_projectiles.is_empty(), "soldier does not fire through solid cover")
+    game.player.free(); game.free()
     print("ENEMY_PURSUIT_SMOKE failures=", failures)
     quit(1 if failures else 0)

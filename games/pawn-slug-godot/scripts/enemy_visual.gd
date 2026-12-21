@@ -234,8 +234,12 @@ func play_fire() -> void:
         return
     if _using_initial_v4:
         if _initial_v4_action != "hurt":
-            _start_initial_v4_action("shoot")
-        _fire_flash = 0.0
+            if moving:
+                # Preserve the running stride when firing on the move.
+                _fire_flash = 0.06
+            else:
+                _start_initial_v4_action("shoot")
+                _fire_flash = 0.0
         return
     if _uses_integrated_body_weapon():
         _fire_flash = 0.0
@@ -259,7 +263,7 @@ func _process(delta: float) -> void:
     if _muzzle_flash != null:
         # Cast-v2 already contains the authored weapon and its silhouette.
         # Do not flash at the legacy overlay socket underneath that weapon.
-        _muzzle_flash.visible = _fire_flash > 0.0 and not _uses_integrated_body_weapon()
+        _muzzle_flash.visible = _fire_flash > 0.0 and (not _uses_integrated_body_weapon() or (_using_initial_v4 and moving))
 
     if enemy_type == "bishop":
         queue_redraw()
