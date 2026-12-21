@@ -33,6 +33,11 @@ func _run() -> void:
             var shot: Dictionary = runtime.enemy_projectiles[0]
             var velocity: Vector2 = shot.velocity
             var lane: Dictionary = runtime.BISHOP_SUPPRESSION_LANES[lane_index]
+            var player_speed := float(preload("res://scripts/player.gd").WEAPONS["machinegun"]["speed"])
+            if not is_equal_approx(velocity.length(), player_speed):
+                push_error("Suppression projectile speed differs from Matthias's machinegun")
+                quit(1)
+                return
             if not Vector2(shot.position).is_equal_approx(muzzle) or not Vector2(shot.visual_origin).is_equal_approx(muzzle):
                 push_error("Suppression tracer starts away from visible muzzle")
                 quit(1)

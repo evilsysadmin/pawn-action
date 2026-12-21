@@ -505,7 +505,7 @@ REQUIRED_ENEMIES = (
     "_integrated_muzzle_position",
     "_weapon_root.position = Vector2.ZERO",
     "_weapon_sprite.visible = false",
-    "and not _uses_integrated_body_weapon()",
+    "not _uses_integrated_body_weapon() or (_using_initial_v4 and moving)",
     "_body_texture_failed",
     "_install_fallback_body_texture",
     "fallback art is reserved for a confirmed failure",

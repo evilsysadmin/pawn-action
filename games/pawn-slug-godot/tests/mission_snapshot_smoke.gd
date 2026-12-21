@@ -104,6 +104,7 @@ func _run() -> void:
     _expect(hud._objective_panel.visible and hud._objective.text == "EXTRACCIÓN  →" and not hud._boss_ticks[0].visible, "boss defeat shows extraction without progress")
     runtime.projectiles.append({"position": Vector2(700, 500), "velocity": Vector2(760, 0),
         "damage": 22, "weapon": "pistol", "explosive": false})
+    runtime._hostile_grace_remaining = 1.375
     var stage: String = runtime._stage_id
     var revision := Snapshot.stage_revision(runtime._stage_manifest)
     var state := Snapshot.capture(runtime)
@@ -118,6 +119,7 @@ func _run() -> void:
     if not restored.is_empty():
         _expect(restored["player"]["hp"] == 1 and restored["player"]["lives"] == 2, "HP and lives survive roundtrip")
         _expect(restored["player"]["arsenal"]["machinegun"]["ammo"] == 17, "ammo survives roundtrip")
+        _expect(is_equal_approx(float(restored["world"]["hostile_grace"]), 1.375), "opening truce time survives roundtrip")
         _expect(restored["world"]["enemies"][0]["hp"] == 0, "dead enemy survives roundtrip")
         _expect(restored["world"]["pickups"][0]["taken"], "taken pickup survives roundtrip")
         _expect(restored["player"]["position"] == player.global_position, "Vector2 survives roundtrip")
@@ -150,6 +152,7 @@ func _run() -> void:
     _expect(not Restore.apply(fresh, invalid), "unknown enemy rejected before scene mutation")
     _expect(fresh.player.hp == 3 and fresh.enemies[0]["hp"] > 0, "failed preflight leaves fresh scene untouched")
     _expect(Restore.apply(fresh, restored), "fresh scene restores validated snapshot")
+    _expect(is_equal_approx(fresh._hostile_grace_remaining, 1.375), "restoring a save does not restart the truce")
     var recaptured := Snapshot.capture(fresh)
     _expect(not recaptured.is_empty(), "restored scene can be captured again")
     if not recaptured.is_empty():

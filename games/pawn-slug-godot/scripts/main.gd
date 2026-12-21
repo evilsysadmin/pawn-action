@@ -1,5 +1,6 @@
 extends Node2D
 
+const PlayerWeaponData := preload("res://scripts/player.gd")
 const EnemyVisual := preload("res://scripts/enemy_visual.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
 const EnemySkill := preload("res://scripts/enemy_skill.gd")
@@ -25,10 +26,7 @@ const STAGE_CATALOG := ["industrial_front_v1", "harbor_raid_v1", "alpine_fortres
 const VIEW_SIZE := Vector2(1280.0, 720.0)
 const PICKUP_RADIUS_X := 44.0
 const ENEMY_AGGRO_RANGE := 1380.0
-const START_ZONE_END_X := 1150.0
-const START_ZONE_AGGRO_RANGE := 520.0
-const OPENING_SAFE_UNTIL_X := 320.0
-const OPENING_ALERT_REACTION_MIN := 0.45
+const START_HOSTILE_GRACE_SECONDS := 2.0
 const RESPAWN_HOSTILE_GRACE_SECONDS := 1.10
 const ENEMY_DISENGAGE_RANGE := 1850.0
 const GUNFIRE_HEARING_RANGE := 1550.0
@@ -99,9 +97,9 @@ const BISHOP_SUPPRESSION_RANGE := 760.0
 const BISHOP_SUPPRESSION_SHOTS := 3
 const BISHOP_SUPPRESSION_INTERVAL := 0.14
 const BISHOP_SUPPRESSION_LANES := [
-    {"height": 50.0, "speed": 668.0},
-    {"height": 134.0, "speed": 652.0},
-    {"height": 86.0, "speed": 676.0},
+    {"height": 50.0},
+    {"height": 134.0},
+    {"height": 86.0},
 ]
 const PLAYER_STANDING_HEIGHT := 84.0
 const PLAYER_CROUCH_HEIGHT := 48.0
@@ -123,10 +121,10 @@ const ENEMY_TYPES := {
     "shield": {"hp": 168, "speed": 32.0, "width": 72.0, "height": 94.0, "standoff": 255.0},
 }
 const ENEMY_FIRE_PROFILES := {
-    "pistol": {"range": 720.0, "min_range": 0.0, "cooldown_min": 1.55, "cooldown_max": 2.25, "speed": 500.0, "pellets": 1, "spread": 0.085, "explosive": false},
-    "machinegun": {"range": 840.0, "min_range": 0.0, "cooldown_min": 1.35, "cooldown_max": 1.95, "speed": 560.0, "pellets": 1, "spread": 0.105, "explosive": false},
-    "shotgun": {"range": 545.0, "min_range": 0.0, "cooldown_min": 1.85, "cooldown_max": 2.50, "speed": 470.0, "pellets": 5, "spread": 0.20, "explosive": false},
-    "panzerfaust": {"range": 1200.0, "min_range": 290.0, "cooldown_min": 2.50, "cooldown_max": 3.35, "speed": 390.0, "pellets": 1, "spread": 0.035, "explosive": true},
+    "pistol": {"range": 720.0, "min_range": 0.0, "cooldown_min": 1.55, "cooldown_max": 2.25, "speed": PlayerWeaponData.WEAPONS["pistol"]["speed"], "pellets": 1, "spread": 0.085, "explosive": false},
+    "machinegun": {"range": 840.0, "min_range": 0.0, "cooldown_min": 1.35, "cooldown_max": 1.95, "speed": PlayerWeaponData.WEAPONS["machinegun"]["speed"], "pellets": 1, "spread": 0.105, "explosive": false},
+    "shotgun": {"range": 545.0, "min_range": 0.0, "cooldown_min": 1.85, "cooldown_max": 2.50, "speed": PlayerWeaponData.WEAPONS["shotgun"]["speed"], "pellets": 5, "spread": 0.20, "explosive": false},
+    "panzerfaust": {"range": 1200.0, "min_range": 290.0, "cooldown_min": 2.50, "cooldown_max": 3.35, "speed": PlayerWeaponData.WEAPONS["panzerfaust"]["speed"], "pellets": 1, "spread": 0.035, "explosive": true},
 }
 
 var _stage_id := DEFAULT_STAGE_ID
@@ -185,7 +183,7 @@ var _returning_to_menu := false
 var _camera_kick := Vector2.ZERO
 var _reduced_motion := false
 var _hostile_fire_gap_remaining := 0.0
-var _hostile_grace_remaining := 0.0
+var _hostile_grace_remaining := START_HOSTILE_GRACE_SECONDS
 var _enemy_suppression_remaining := 0.0
 var _enemy_suppression_origin_x := -INF
 
@@ -1572,37 +1570,21 @@ func _update_explosion_fx(delta: float) -> void:
         else:
             explosion_fx[index] = effect
 
-func _initial_enemy_reaction(spawn_x: float, index: int) -> float:
-    if spawn_x < 900.0:
-        return 0.75
-    if spawn_x < 1220.0:
-        return 0.55
-    if spawn_x < 1420.0:
-        return 0.42
-    if spawn_x < 1600.0:
-        return 0.32
+func _initial_enemy_reaction(_spawn_x: float, index: int) -> float:
+    # The two-second truce is the only opening protection. Once it ends,
+    # stagger nearby soldiers slightly without a slower positional zone.
     return 0.10 + float(index % 4) * 0.055
 
 
 func _enemy_aggro_range() -> float:
-    # The opening still stages the first squad, but anything visible in front of
-    # Matthias should not read as a cardboard target.
-    if player.global_position.x < START_ZONE_END_X:
-        return START_ZONE_AGGRO_RANGE
     return ENEMY_AGGRO_RANGE
 
 func _alert_enemies(world_x: float, hearing_range: float) -> void:
-    if player.global_position.x < OPENING_SAFE_UNTIL_X:
-        return
-    var effective_hearing := hearing_range
-    if player.global_position.x < START_ZONE_END_X:
-        # Early gunfire should wake the next visible threat, not the whole squad.
-        effective_hearing = minf(effective_hearing, START_ZONE_AGGRO_RANGE)
     for index in range(enemies.size()):
         var enemy := enemies[index]
         if int(enemy["hp"]) <= 0:
             continue
-        if absf(float(enemy["x"]) - world_x) <= effective_hearing:
+        if absf(float(enemy["x"]) - world_x) <= hearing_range:
             enemy["alerted"] = true
             _enemy_remember_target(
                 enemy,
@@ -1610,19 +1592,11 @@ func _alert_enemies(world_x: float, hearing_range: float) -> void:
                 _player_foot_y(),
                 EnemyUtilityAI.HEARD_MEMORY_SECONDS,
             )
-            if player.global_position.x < START_ZONE_END_X:
-                enemy["reaction"] = maxf(
-                    float(enemy.get("reaction", 0.0)),
-                    OPENING_ALERT_REACTION_MIN,
-                )
-            else:
-                enemy["reaction"] = minf(float(enemy.get("reaction", 0.0)), 0.12)
+            enemy["reaction"] = minf(float(enemy.get("reaction", 0.0)), 0.12)
             enemies[index] = enemy
 
 func _enemy_engaged(enemy: Dictionary, abs_distance: float) -> bool:
-    if player.dead or player.is_game_over:
-        return false
-    if player.global_position.x < OPENING_SAFE_UNTIL_X:
+    if player.dead or player.is_game_over or _hostile_grace_remaining > 0.0:
         return false
     if abs_distance <= _enemy_aggro_range() and not bool(enemy.get("alerted", false)):
         enemy["alerted"] = true
@@ -1910,15 +1884,14 @@ func _update_enemies(delta: float) -> void:
         if (
             can_act
             and float(enemy["cooldown"]) <= 0.0
-            and String(enemy.get("traversal_mode", "ground")) != "ladder"
+            and _hostile_fire_gap_remaining <= 0.0
             and bool(enemy.get("ai_visible", true))
-            and (
-                not _enemy_is_traversal_mobile(type)
-                or String(enemy.get("ai_intent", EnemyUtilityAI.INTENT_SHOOT)) == EnemyUtilityAI.INTENT_SHOOT
-            )
+            and abs_distance <= float(ENEMY_FIRE_PROFILES[String(enemy["weapon"])]["range"]) + float(stats["width"])
         ):
-            _try_enemy_fire(enemy)
-            enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
+            # Movement and aiming are independent: a visible target in range
+            # may be fired on while the soldier advances or traverses terrain.
+            if _try_enemy_fire(enemy):
+                enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
         enemies[index] = enemy
 
 func _enemy_is_traversal_mobile(type: String) -> bool:
@@ -1938,6 +1911,10 @@ func _enemy_pressure_shooter_count(exclude_id: String = "") -> int:
         if not bool(candidate.get("ai_visible", false)):
             continue
         if String(candidate.get("ai_intent", "")) != EnemyUtilityAI.INTENT_SHOOT:
+            continue
+        # A soldier cooling down must not reserve a firing slot indefinitely.
+        # Other visible soldiers can use the gap between its bursts.
+        if float(candidate.get("cooldown", 0.0)) > HOSTILE_FIRE_GAP:
             continue
         if not _world_x_is_combat_visible(float(candidate.get("x", 0.0))):
             continue
@@ -2452,9 +2429,9 @@ func _update_bishop(enemy: Dictionary, delta: float, distance: float, distance_x
         var regular_fire_clear := not suppression_charging and float(enemy["shell_cooldown"]) > BISHOP_SHELL_TELEGRAPH
         if regular_fire_clear:
             enemy["cooldown"] = maxf(0.0, float(enemy["cooldown"]) - delta)
-            if float(enemy["cooldown"]) <= 0.0:
-                _try_enemy_fire(enemy)
-                enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
+            if float(enemy["cooldown"]) <= 0.0 and _hostile_fire_gap_remaining <= 0.0:
+                if _try_enemy_fire(enemy):
+                    enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
 
         if shell_clear_for_suppression and distance < BISHOP_SUPPRESSION_RANGE and float(enemy["suppression_cooldown"]) <= 0.0:
             enemy["suppression_shots"] = BISHOP_SUPPRESSION_SHOTS
@@ -2523,7 +2500,7 @@ func _fire_bishop_suppression(enemy: Dictionary, shot_index: int) -> void:
     enemy_projectiles.append({
         "position": origin,
         "visual_origin": origin,
-        "velocity": aim * float(lane["speed"]),
+        "velocity": aim * float(ENEMY_FIRE_PROFILES["machinegun"]["speed"]),
         "weapon": "machinegun",
         "explosive": false,
     })
@@ -2582,24 +2559,30 @@ func _update_boss(delta: float) -> void:
         if boss_visual != null:
             boss_visual.set_shell_telegraph(0.01)
 
-func _try_enemy_fire(enemy: Dictionary) -> void:
+func _try_enemy_fire(enemy: Dictionary) -> bool:
     var weapon := String(enemy["weapon"])
     var profile: Dictionary = ENEMY_FIRE_PROFILES[weapon]
     var origin: Vector2 = _enemy_fire_origin(enemy)
-    var target: Vector2 = Vector2(player.global_position) + Vector2(0.0, -18.0)
+    var hitbox: Rect2 = player.combat_hitbox_rect() if player.has_method("combat_hitbox_rect") else Rect2(Vector2(player.global_position) - Vector2(24.0, 42.0), Vector2(48.0, 84.0))
+    # Aim at the closest point of the body vertically: co-level soldiers
+    # fire along their horizontal weapon instead of aiming above the player.
+    var target := Vector2(player.global_position.x, clampf(origin.y, hitbox.position.y + 4.0, hitbox.end.y - 4.0))
+    var level_shot := is_equal_approx(target.y, origin.y)
     if _platform_blocks_line(origin, target):
-        return
+        return false
     var target_delta: Vector2 = target - origin
     var distance: float = target_delta.length()
     var pellets := maxi(1, int(profile["pellets"]))
     if distance > float(profile["range"]) or distance < float(profile["min_range"]):
-        return
+        return false
     if not _can_spawn_hostile_shot(origin, weapon, pellets):
-        return
+        return false
     var base_direction: Vector2 = target_delta.normalized()
     var spread := float(profile["spread"])
+    if level_shot and weapon != "shotgun":
+        spread = 0.0
     var miss_bias := 0.0
-    if not bool(profile["explosive"]) and randf() < ENEMY_INTENTIONAL_MISS_CHANCE:
+    if not level_shot and not bool(profile["explosive"]) and randf() < ENEMY_INTENTIONAL_MISS_CHANCE:
         var miss_sign := -1.0 if randf() < 0.5 else 1.0
         miss_bias = miss_sign * randf_range(ENEMY_MISS_ANGLE_MIN, ENEMY_MISS_ANGLE_MAX)
     for _pellet in range(pellets):
@@ -2620,6 +2603,7 @@ func _try_enemy_fire(enemy: Dictionary) -> void:
     var visual = enemy_visuals.get(String(enemy["id"]))
     if visual != null:
         visual.play_fire()
+    return true
 
 func _fire_boss(explosive: bool) -> bool:
     if boss_visual == null or player.dead or player.is_game_over:
@@ -2656,8 +2640,6 @@ func _hostile_explosive_count() -> int:
     return count
 
 func _can_spawn_hostile_shot(origin: Vector2, weapon: String, projectile_count: int) -> bool:
-    if player.global_position.x < OPENING_SAFE_UNTIL_X:
-        return false
     if _hostile_grace_remaining > 0.0:
         return false
     if not _world_x_is_combat_visible(origin.x):
