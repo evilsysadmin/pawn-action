@@ -1,5 +1,7 @@
 extends Node2D
 
+signal obstacles_updated(dirty_rect: Rect2)
+
 # Lightweight, deterministic 2D world dressing for Pawn Slug. This deliberately
 # stays procedural so the browser export gets depth and atmosphere without
 # pulling heavy scene art into the critical runtime bundle.
@@ -45,11 +47,12 @@ func configure(world_size: Vector2, floor_y: float, platforms: Array[Rect2], obs
     _industrial_ambient.configure(_story_prop_specs, _theme, reduced_motion)
     queue_redraw()
 
-func update_obstacles(obstacles: Array[Rect2], obstacle_specs: Array[Dictionary], wreckage: Array[Dictionary] = []) -> void:
+func update_obstacles(obstacles: Array[Rect2], obstacle_specs: Array[Dictionary], wreckage: Array[Dictionary] = [], dirty_rect: Rect2 = Rect2()) -> void:
     _obstacles = obstacles.duplicate()
     _obstacle_specs = obstacle_specs.duplicate(true)
     _obstacle_wreckage = wreckage.duplicate(true)
     queue_redraw()
+    obstacles_updated.emit(dirty_rect)
 
 # Generated during build, imported into the same PCK as the level.
 # Local editor sessions without generated files keep the procedural baseline.
