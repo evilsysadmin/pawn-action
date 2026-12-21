@@ -30,6 +30,11 @@ func _run() -> void:
     seed(123)
     var game = runtime_at(110.0)
     var original: Array[Dictionary] = game._build_enemy_roster()
+    var opening_weapons := {}
+    for i in range(mini(5, original.size())):
+        opening_weapons[String(original[i]["weapon"])] = true
+    for weapon in ["pistol", "machinegun", "shotgun"]:
+        expect(opening_weapons.has(weapon), "opening squad includes " + weapon)
     game.enemies.append(original[0])
     var start_x: float = game.enemies[0]["x"]
     var min_x := start_x
