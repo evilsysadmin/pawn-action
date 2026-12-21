@@ -1,6 +1,7 @@
 extends Node2D
 
-const ART_PATH := "res://assets/panzer_rook.svg"
+const ART_PATH := "res://assets/panzer_rook_generated.png"
+const ART_CANONICAL_SIZE := Vector2(512.0, 256.0)
 const ART_SCALE := Vector2(0.42, 0.55)
 const ART_FLOOR_OFFSET := Vector2(0.0, -62.0)
 const MUZZLE_LOCAL := Vector2(98.0, -86.0)
@@ -90,12 +91,17 @@ func _ready() -> void:
     _body = Sprite2D.new()
     _body.name = "Body"
     _body.texture = load(ART_PATH) as Texture2D
-    _body.scale = ART_SCALE
+    # Preserve the canonical boss footprint and cannon socket while the new
+    # illustrated asset has a higher source resolution than the old SVG.
+    var art_size := _body.texture.get_size() if _body.texture != null else ART_CANONICAL_SIZE
+    var art_ratio := art_size / ART_CANONICAL_SIZE
+    _body.scale = ART_SCALE / art_ratio
     _body.position = ART_FLOOR_OFFSET
     _body.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
     _facing_root.add_child(_body)
     _armor_damage = ArmorDamage.new()
     _armor_damage.name = "ArmorDamage"
+    _armor_damage.scale = art_ratio
     _body.add_child(_armor_damage)
 
     _muzzle = Marker2D.new()
