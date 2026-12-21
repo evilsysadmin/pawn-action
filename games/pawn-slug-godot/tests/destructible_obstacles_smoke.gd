@@ -71,6 +71,15 @@ func _run() -> void:
     expect(game._platform_blocks_line(line_left, line_right), "intact obstacle blocks line of sight")
     game._damage_obstacle(0, max_hp)
     await process_frame
+    var collapse := {}
+    for effect in game.impact_fx:
+        if String(effect.get("kind", "")) == "collapse":
+            collapse = effect
+    var expected_surface: String = preload("res://scripts/impact_visual.gd").obstacle_surface(String(first["spec"].get("kind", "crate")))
+    expect(not collapse.is_empty() and String(collapse.get("surface", "")) == expected_surface, "destroyed cover emits material-specific collapse")
+    game._update_combat_fx(1.0)
+    for effect in game.impact_fx:
+        expect(String(effect.get("kind", "")) != "collapse", "collapse effect expires")
     expect(int(game._obstacle_records[0]["hp"]) == 0, "obstacle reaches zero health")
     expect(game._obstacles.size() == original_count - 1, "destroyed obstacle is removed from active geometry")
     expect(not game._point_hits_stage_geometry(impact), "destroyed obstacle stops blocking projectiles")
@@ -92,6 +101,7 @@ func _run() -> void:
     expect(Restore.apply(fresh, decoded), "fresh scene restores obstacle health")
     expect(int(fresh._obstacle_records[0]["hp"]) == 0 and not fresh._point_hits_stage_geometry(impact), "restored cover stays destroyed")
     expect(fresh.environment_visual._obstacle_wreckage.size() == 1, "restored destruction keeps visual wreckage")
+    expect(fresh.impact_fx.is_empty(), "restoring wreckage does not replay collapse")
     expect(int(fresh._obstacle_records[1]["hp"]) == partial_max - 33 and float(fresh._obstacle_specs[0].get("_damage_ratio", 0.0)) > 0.0, "partial damage and its appearance survive restore")
     var legacy := state.duplicate(true)
     legacy["world"].erase("obstacle_hp")

@@ -1149,9 +1149,9 @@ func _damage_obstacle(index: int, damage: int) -> void:
         _refresh_active_obstacles()
         var rect: Rect2 = item["rect"]
         var surface := ImpactVisual.obstacle_surface(String(item["spec"].get("kind", "crate")))
-        var directions := [Vector2.LEFT, Vector2.RIGHT, Vector2.UP] if not _reduced_motion else [Vector2.UP]
-        for direction in directions:
-            impact_fx.append({"position": rect.get_center(), "incoming": direction, "weapon": "pistol", "hostile": false, "surface": surface, "seed": float(index % 3) * 0.3, "age": 0.0, "duration": 0.26})
+        # A collapse is transient presentation only: restoring a destroyed
+        # obstacle must never replay it or change collision/health.
+        impact_fx.append({"kind": "collapse", "rect": rect, "surface": surface, "seed": float(index % 7), "age": 0.0, "duration": 0.85})
     else:
         _obstacle_records[index] = item
         _refresh_active_obstacles()
