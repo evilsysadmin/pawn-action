@@ -15,7 +15,7 @@ static func obstacle_surface(kind: String) -> String:
     match kind:
         "crate", "crate_stack", "cargo_crates", "barricade", "fallen_log", "root_mass":
             return "wood"
-        "barrels", "containers", "bollards", "cargo_container":
+        "barrels", "containers", "container_stack", "bollards", "cargo_container":
             return "metal"
         "rockfall", "bunker_block", "stone_ruin":
             return "concrete"
