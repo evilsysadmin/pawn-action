@@ -25,10 +25,7 @@ const STAGE_CATALOG := ["industrial_front_v1", "harbor_raid_v1", "alpine_fortres
 const VIEW_SIZE := Vector2(1280.0, 720.0)
 const PICKUP_RADIUS_X := 44.0
 const ENEMY_AGGRO_RANGE := 1380.0
-const START_ZONE_END_X := 1150.0
-const START_ZONE_AGGRO_RANGE := 520.0
-const OPENING_SAFE_UNTIL_X := 320.0
-const OPENING_ALERT_REACTION_MIN := 0.45
+const START_HOSTILE_GRACE_SECONDS := 5.0
 const RESPAWN_HOSTILE_GRACE_SECONDS := 1.10
 const ENEMY_DISENGAGE_RANGE := 1850.0
 const GUNFIRE_HEARING_RANGE := 1550.0
@@ -185,7 +182,7 @@ var _returning_to_menu := false
 var _camera_kick := Vector2.ZERO
 var _reduced_motion := false
 var _hostile_fire_gap_remaining := 0.0
-var _hostile_grace_remaining := 0.0
+var _hostile_grace_remaining := START_HOSTILE_GRACE_SECONDS
 var _enemy_suppression_remaining := 0.0
 var _enemy_suppression_origin_x := -INF
 
@@ -1585,24 +1582,14 @@ func _initial_enemy_reaction(spawn_x: float, index: int) -> float:
 
 
 func _enemy_aggro_range() -> float:
-    # The opening still stages the first squad, but anything visible in front of
-    # Matthias should not read as a cardboard target.
-    if player.global_position.x < START_ZONE_END_X:
-        return START_ZONE_AGGRO_RANGE
     return ENEMY_AGGRO_RANGE
 
 func _alert_enemies(world_x: float, hearing_range: float) -> void:
-    if player.global_position.x < OPENING_SAFE_UNTIL_X:
-        return
-    var effective_hearing := hearing_range
-    if player.global_position.x < START_ZONE_END_X:
-        # Early gunfire should wake the next visible threat, not the whole squad.
-        effective_hearing = minf(effective_hearing, START_ZONE_AGGRO_RANGE)
     for index in range(enemies.size()):
         var enemy := enemies[index]
         if int(enemy["hp"]) <= 0:
             continue
-        if absf(float(enemy["x"]) - world_x) <= effective_hearing:
+        if absf(float(enemy["x"]) - world_x) <= hearing_range:
             enemy["alerted"] = true
             _enemy_remember_target(
                 enemy,
@@ -1610,19 +1597,11 @@ func _alert_enemies(world_x: float, hearing_range: float) -> void:
                 _player_foot_y(),
                 EnemyUtilityAI.HEARD_MEMORY_SECONDS,
             )
-            if player.global_position.x < START_ZONE_END_X:
-                enemy["reaction"] = maxf(
-                    float(enemy.get("reaction", 0.0)),
-                    OPENING_ALERT_REACTION_MIN,
-                )
-            else:
-                enemy["reaction"] = minf(float(enemy.get("reaction", 0.0)), 0.12)
+            enemy["reaction"] = minf(float(enemy.get("reaction", 0.0)), 0.12)
             enemies[index] = enemy
 
 func _enemy_engaged(enemy: Dictionary, abs_distance: float) -> bool:
-    if player.dead or player.is_game_over:
-        return false
-    if player.global_position.x < OPENING_SAFE_UNTIL_X:
+    if player.dead or player.is_game_over or _hostile_grace_remaining > 0.0:
         return false
     if abs_distance <= _enemy_aggro_range() and not bool(enemy.get("alerted", false)):
         enemy["alerted"] = true
@@ -1938,6 +1917,10 @@ func _enemy_pressure_shooter_count(exclude_id: String = "") -> int:
         if not bool(candidate.get("ai_visible", false)):
             continue
         if String(candidate.get("ai_intent", "")) != EnemyUtilityAI.INTENT_SHOOT:
+            continue
+        # A soldier cooling down must not reserve a firing slot indefinitely.
+        # Other visible soldiers can use the gap between its bursts.
+        if float(candidate.get("cooldown", 0.0)) > HOSTILE_FIRE_GAP:
             continue
         if not _world_x_is_combat_visible(float(candidate.get("x", 0.0))):
             continue
@@ -2656,8 +2639,6 @@ func _hostile_explosive_count() -> int:
     return count
 
 func _can_spawn_hostile_shot(origin: Vector2, weapon: String, projectile_count: int) -> bool:
-    if player.global_position.x < OPENING_SAFE_UNTIL_X:
-        return false
     if _hostile_grace_remaining > 0.0:
         return false
     if not _world_x_is_combat_visible(origin.x):

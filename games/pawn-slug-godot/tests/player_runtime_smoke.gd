@@ -793,6 +793,8 @@ func _run() -> void:
     )
     enemy_probe._enemy_suppression_remaining = 0.0
     enemy_probe._enemy_suppression_origin_x = -INF
+    # These traces start in active combat, after the opening truce.
+    enemy_probe._hostile_grace_remaining = 0.0
 
     enemy_probe.enemies.clear()
     enemy_probe.enemies.append({
@@ -1178,6 +1180,8 @@ func _run() -> void:
     enemy_probe._stage_manifest = {"ladders": [], "pits": []}
     enemy_probe._enemy_suppression_remaining = 0.0
     enemy_probe._enemy_suppression_origin_x = -INF
+    # These traces start in active combat, after the opening truce.
+    enemy_probe._hostile_grace_remaining = 0.0
     enemy_probe.enemies.clear()
     enemy_probe.enemy_visuals.clear()
 
