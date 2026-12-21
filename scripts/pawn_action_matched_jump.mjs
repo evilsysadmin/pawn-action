@@ -11,6 +11,14 @@ export async function captureMatchedPistolJump(page, directory, { eventKey, sour
       || !['__legacyEvents', '__pawnSlugCaptureEvents'].includes(eventKey)) {
     throw new Error('Unsafe matched jump capture identity');
   }
+  if (source === 'current') {
+    // Real enemies may down the player while the Web runtime initializes.
+    // Jump input only has meaning after a real respawn, never while dead.
+    await page.waitForFunction(key => {
+      const events = window[key] || [];
+      return events.lastIndexOf('player-death') <= events.lastIndexOf('player-respawn');
+    }, eventKey, {timeout: 15_000});
+  }
   const before = await page.evaluate(key => window[key], eventKey);
   if (!Array.isArray(before) || !before.includes('ready') || before.includes('weapon-changed')) {
     throw new Error('Matched jump must begin at the real pistol-ready x=110 start');
