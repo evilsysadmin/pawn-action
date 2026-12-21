@@ -12,6 +12,7 @@ const CasingVisual := preload("res://scripts/casing_visual.gd")
 const MuzzleVisual := preload("res://scripts/muzzle_visual.gd")
 const ExtractionVisual := preload("res://scripts/extraction_visual.gd")
 const EnvironmentVisual := preload("res://scripts/environment_visual.gd")
+const SceneryCache := preload("res://scripts/scenery_cache.gd")
 const ParallaxLayerVisual := preload("res://scripts/parallax_layer_visual.gd")
 const SetpieceVisual := preload("res://scripts/setpiece_visual.gd")
 const StageGeometryPolicy := preload("res://scripts/stage_geometry_policy.gd")
@@ -1104,7 +1105,7 @@ func _obstacle_health() -> Array:
         result.append(int(item["hp"]))
     return result
 
-func _refresh_active_obstacles() -> void:
+func _refresh_active_obstacles(dirty_rect: Rect2 = Rect2()) -> void:
     _obstacles.clear()
     _obstacle_specs.clear()
     var wreckage: Array[Dictionary] = []
@@ -1117,7 +1118,7 @@ func _refresh_active_obstacles() -> void:
         else:
             wreckage.append({"rect": item["rect"], "kind": String(item["spec"].get("kind", "crate"))})
     if is_instance_valid(environment_visual):
-        environment_visual.update_obstacles(_obstacles, _obstacle_specs, wreckage)
+        environment_visual.update_obstacles(_obstacles, _obstacle_specs, wreckage, dirty_rect)
 
 func _restore_obstacle_health(values: Array) -> void:
     # Old snapshots have no obstacle health; their authored cover starts whole.
@@ -1146,7 +1147,7 @@ func _damage_obstacle(index: int, damage: int) -> void:
             if collision != null:
                 collision.set_deferred("disabled", true)
         _obstacle_records[index] = item
-        _refresh_active_obstacles()
+        _refresh_active_obstacles(item["rect"])
         var rect: Rect2 = item["rect"]
         var surface := ImpactVisual.obstacle_surface(String(item["spec"].get("kind", "crate")))
         # A collapse is transient presentation only: restoring a destroyed
@@ -1154,7 +1155,7 @@ func _damage_obstacle(index: int, damage: int) -> void:
         impact_fx.append({"kind": "collapse", "rect": rect, "surface": surface, "seed": float(index % 7), "age": 0.0, "duration": 0.85})
     else:
         _obstacle_records[index] = item
-        _refresh_active_obstacles()
+        _refresh_active_obstacles(item["rect"])
 
 func _obstacle_index_at(point: Vector2, player_clearance: bool) -> int:
     for index in range(_obstacle_records.size()):
@@ -1383,6 +1384,10 @@ func _build_environment_visual() -> void:
     environment_visual.z_index = -20
     add_child(environment_visual)
     environment_visual.configure(_world_size, _floor_y, _platforms, _obstacles, String(_stage_manifest.get("theme", "night_front")), _platform_specs, _dressing_specs, _story_prop_specs, _obstacle_specs)
+    var scenery_cache := SceneryCache.new()
+    scenery_cache.name = "SceneryCache"
+    add_child(scenery_cache)
+    scenery_cache.configure(environment_visual)
 
 func _build_enemy_visuals() -> void:
     for enemy in enemies:
