@@ -45,6 +45,17 @@ export async function captureMatchedPistolJump(page, directory, { eventKey, sour
     await page.keyboard.up('Space');
   }
   await page.waitForTimeout(1250);
+  if (source === 'current') {
+    // Slow Web renderers can finish the physical jump after the fixed input
+    // window. Keep recording real frames until both physics events arrive;
+    // the independent pixel validator still requires ascent and landing.
+    await page.waitForFunction(({key, airborne, landed}) => {
+      const events = window[key] || [];
+      return events.filter(x => x === 'player-airborne').length > airborne
+        && events.filter(x => x === 'player-landed').length > landed;
+    }, {key: eventKey, airborne: airborneBefore, landed: landedBefore}, {timeout: 4_000})
+      .catch(error => { if (error.name !== 'TimeoutError') throw error; });
+  }
   await screencast.send('Page.stopScreencast').catch(() => {});
   await screencast.detach().catch(() => {});
   for (let i = 0; i < frames.length; i += 1) {

@@ -114,7 +114,17 @@ async function actionCounts() {
   }));
 }
 
+async function waitForPlayerRespawn() {
+  // The squad can kill Matthias during the real-browser capture. A dead player
+  // must not fire: wait for an actual respawn instead of racing that state.
+  await page.waitForFunction(() => {
+    const events = window.__pawnActionEvents || [];
+    return events.lastIndexOf('player-death') <= events.lastIndexOf('player-respawn');
+  }, null, {timeout: 15_000});
+}
+
 async function fireViaTouch() {
+  await waitForPlayerRespawn();
   const target = await expandedTarget(90, 88);
   const before = await actionCounts();
   await holdTouch(target, 650);
