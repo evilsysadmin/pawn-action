@@ -1822,6 +1822,75 @@ func _enemy_remember_player(enemy: Dictionary, memory_seconds: float) -> void:
 func _enemy_skill_rank(enemy: Dictionary) -> int:
     return EnemySkill.rank_index(enemy, _stage_start_x, _extraction_x)
 
+# Return a reachable point on the far side of nearby intact cover. Obstacles
+# and destructible setpieces share the same live geometry and disappear from
+# this search as soon as they break.
+func _enemy_cover_destination(enemy: Dictionary, stats: Dictionary, target_x: float, target_foot_y: float, required_goal_x: float = INF) -> Dictionary:
+    var current_x := float(enemy.get("x", 0.0))
+    var foot_y := float(enemy.get("y", _floor_y))
+    var half_width := float(stats.get("width", 48.0)) * 0.5
+    var body_height := float(stats.get("height", 76.0))
+    var surfaces: Array[Rect2] = []
+    surfaces.append_array(_obstacles)
+    surfaces.append_array(_destructible_geometry_rects())
+    var best := {}
+    var best_distance := INF
+    for rect in surfaces:
+        if absf(rect.end.y - foot_y) > 24.0 or rect.size.y < body_height * 0.40:
+            continue
+        var goal_x := 0.0
+        if target_x < rect.position.x and current_x >= rect.end.x:
+            goal_x = rect.end.x + half_width + 8.0
+        elif target_x > rect.end.x and current_x <= rect.position.x:
+            goal_x = rect.position.x - half_width - 8.0
+        else:
+            continue
+        if not is_inf(required_goal_x) and absf(goal_x - required_goal_x) > 1.0:
+            continue
+        var distance := absf(goal_x - current_x)
+        if distance > 240.0 or distance >= best_distance or goal_x < half_width or goal_x > _world_size.x - half_width:
+            continue
+        if not _enemy_has_support(goal_x, foot_y):
+            continue
+        # Do not plan across another piece of cover or over a pit.
+        var path_left := minf(current_x, goal_x) - half_width
+        var path_right := maxf(current_x, goal_x) + half_width
+        var blocked := false
+        for other in surfaces:
+            if other == rect:
+                continue
+            if other.end.x > path_left and other.position.x < path_right and other.position.y < foot_y and other.end.y > foot_y - body_height:
+                blocked = true
+                break
+        if blocked:
+            continue
+        for pit in _stage_manifest.get("pits", []):
+            if typeof(pit) != TYPE_DICTIONARY:
+                continue
+            var pit_left := float(pit.get("x", -1.0))
+            var pit_right := pit_left + float(pit.get("w", 0.0))
+            if pit_right > path_left and pit_left < path_right:
+                blocked = true
+                break
+        if blocked:
+            continue
+        var origin := Vector2(goal_x, foot_y - body_height * 0.58)
+        var target := Vector2(target_x, target_foot_y - PLAYER_STANDING_HEIGHT * 0.5 - 18.0)
+        var line_dx := target.x - origin.x
+        if absf(line_dx) < 0.001:
+            continue
+        var line_t := clampf((rect.get_center().x - origin.x) / line_dx, 0.0, 1.0)
+        var line_y := lerpf(origin.y, target.y, line_t)
+        if line_y < rect.position.y - 3.0 or line_y > rect.end.y + 3.0:
+            continue
+        best = {"x": goal_x}
+        best_distance = distance
+    return best
+
+func _enemy_cover_goal_valid(enemy: Dictionary, stats: Dictionary, goal_x: float, target_x: float, target_foot_y: float) -> bool:
+    var candidate := _enemy_cover_destination(enemy, stats, target_x, target_foot_y, goal_x)
+    return not candidate.is_empty()
+
 func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float, delta: float) -> void:
     var visible := _enemy_has_line_of_sight(enemy, stats)
     var memory_remaining := maxf(0.0, float(enemy.get("ai_memory_remaining", 0.0)) - delta)
@@ -1832,6 +1901,8 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
         _enemy_remember_player(enemy, EnemySkill.memory_seconds(_enemy_skill_rank(enemy), EnemyUtilityAI.MEMORY_SECONDS))
         memory_remaining = float(enemy["ai_memory_remaining"])
 
+    var previous_intent := String(enemy.get("ai_intent", ""))
+    var previous_cover_x := float(enemy.get("ai_target_x", enemy.get("x", 0.0)))
     var target_known := visible or memory_remaining > 0.0
     var target_x := float(enemy.get("ai_last_target_x", enemy.get("x", 0.0)))
     var target_foot_y := float(enemy.get("ai_last_target_foot_y", enemy.get("y", _floor_y)))
@@ -1849,11 +1920,35 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
     enemy["ai_grenade_evade"] = grenade_evade
     var urgent_evade := not is_zero_approx(grenade_evade)
 
+    if previous_intent == EnemyUtilityAI.INTENT_COVER and commit_remaining > 0.0 and not urgent_evade:
+        if _enemy_cover_goal_valid(enemy, stats, previous_cover_x, target_x, target_foot_y):
+            enemy["ai_target_x"] = previous_cover_x
+            enemy["ai_target_foot_y"] = float(enemy.get("y", _floor_y))
+            return
+        # The cover may have been destroyed or the player may have flanked it.
+        decision_timer = 0.0
+        commit_remaining = 0.0
+        enemy["ai_decision_timer"] = 0.0
+        enemy["ai_commit_remaining"] = 0.0
     if (
-        String(enemy.get("ai_intent", "")) != ""
+        previous_intent != ""
         and not EnemyUtilityAI.should_replan(decision_timer, commit_remaining, target_known, urgent_evade)
     ):
         return
+
+    if target_known and not urgent_evade and previous_intent != EnemyUtilityAI.INTENT_COVER and bool(enemy.get("on_ground", true)) and String(enemy.get("traversal_mode", "ground")) == "ground" and absf(target_x - current_x) <= 620.0 and absf(target_x - current_x) >= 140.0:
+        var cover := _enemy_cover_destination(enemy, stats, target_x, target_foot_y)
+        if not cover.is_empty() and EnemyUtilityAI.should_take_cover(randf(), _enemy_skill_rank(enemy)):
+            var goal_x := float(cover["x"])
+            var travel_time := absf(goal_x - current_x) / maxf(1.0, float(stats["speed"]) * SOLDIER_ADVANCE_MULTIPLIER)
+            var cover_time := clampf(travel_time + 0.90, 1.10, 3.50)
+            enemy["ai_intent"] = EnemyUtilityAI.INTENT_COVER
+            enemy["ai_target_x"] = goal_x
+            enemy["ai_target_foot_y"] = float(enemy.get("y", _floor_y))
+            enemy["ai_decision_timer"] = EnemyUtilityAI.DECISION_INTERVAL
+            enemy["ai_commit_remaining"] = cover_time
+            enemy["ai_memory_remaining"] = maxf(memory_remaining, cover_time + EnemyUtilityAI.MEMORY_SECONDS)
+            return
 
     var blocker_ahead := false
     var pit_ahead := false
@@ -1891,6 +1986,9 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
         String(enemy["ai_intent"]),
         enemy_role,
     )
+    if previous_intent == EnemyUtilityAI.INTENT_COVER:
+        # After using cover, commit to the next action before seeking it again.
+        enemy["ai_commit_remaining"] = maxf(float(enemy["ai_commit_remaining"]), 0.75)
 
 func _enemy_under_local_suppression(enemy: Dictionary) -> bool:
     if _enemy_suppression_remaining <= 0.0:
@@ -2103,6 +2201,11 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
             EnemyUtilityAI.INTENT_TRAVERSE:
                 move_direction = toward_target
                 speed_scale = 1.10
+            EnemyUtilityAI.INTENT_COVER:
+                if target_abs_distance <= 8.0:
+                    return 0.0
+                move_direction = signf(target_distance_x)
+                speed_scale = SOLDIER_ADVANCE_MULTIPLIER
             EnemyUtilityAI.INTENT_ADVANCE:
                 if target_abs_distance <= standoff:
                     return 0.0
@@ -2165,16 +2268,19 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
         var next_x := float(enemy["x"]) + move_direction * speed * speed_scale * delta
         if not _enemy_has_support(next_x, float(enemy.get("y", _floor_y))):
             return 0.0
+    elif intent == EnemyUtilityAI.INTENT_COVER:
+        # The selected point is on this side of the obstacle; do not jump over
+        # it merely because the normal long look-ahead sees the cover itself.
+        var next_x := move_toward(float(enemy["x"]), target_x, speed * speed_scale * delta)
+        if not _enemy_has_support(next_x, float(enemy.get("y", _floor_y))):
+            return 0.0
     elif _enemy_try_auto_jump(enemy, move_direction):
         speed_scale = maxf(speed_scale, float(enemy.get("air_speed_scale", 1.0)))
 
     var previous_x := float(enemy["x"])
     var movement_bounds := _enemy_horizontal_bounds(enemy, SOLDIER_ROAM_LIMIT)
-    enemy["x"] = clampf(
-        previous_x + move_direction * speed * speed_scale * delta,
-        movement_bounds.x,
-        movement_bounds.y,
-    )
+    var desired_x := move_toward(previous_x, target_x, speed * speed_scale * delta) if intent == EnemyUtilityAI.INTENT_COVER else previous_x + move_direction * speed * speed_scale * delta
+    enemy["x"] = clampf(desired_x, movement_bounds.x, movement_bounds.y)
     if is_equal_approx(previous_x, float(enemy["x"])):
         return 0.0
     return speed_scale
