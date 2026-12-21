@@ -429,7 +429,7 @@ REQUIRED_COMBAT_FAIRNESS = (
     "BOSS_SHELL_WINDUP",
     "checkpoint_changed",
     '_notify_parent("checkpoint")',
-    "Consume the projectile before damage signals can mutate the whole",
+    "Remove first: lethal damage can synchronously clear this array.",
 )
 FORBIDDEN_COMBAT_FAIRNESS = (
     "return 0.11",

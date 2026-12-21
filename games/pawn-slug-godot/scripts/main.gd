@@ -101,6 +101,10 @@ const BISHOP_SUPPRESSION_LANES := [
     {"height": 134.0},
     {"height": 86.0},
 ]
+# Bound projectile travel per collision sample so slower frames do not tunnel
+# through cover or actors, while keeping per-frame work capped.
+const PROJECTILE_MAX_STEP := 16.0
+const MAX_PROJECTILE_STEPS := 64
 const PLAYER_STANDING_HEIGHT := 84.0
 const PLAYER_CROUCH_HEIGHT := 48.0
 const LOW_COVER_MAX_HEIGHT := 64.0
@@ -139,6 +143,9 @@ var _platforms: Array[Rect2] = []
 var _platform_specs: Array[Dictionary] = []
 var _obstacles: Array[Rect2] = []
 var _obstacle_specs: Array[Dictionary] = []
+# Stable records keep authored obstacle identity even as active collision and
+# drawing lists shrink. They are reconstructed from the unchanged manifest.
+var _obstacle_records: Array[Dictionary] = []
 var _dressing_specs: Array[Dictionary] = []
 var _story_prop_specs: Array[Dictionary] = []
 var _enemy_spawns: Array[Dictionary] = []
@@ -313,12 +320,17 @@ func _build_stage_geometry() -> void:
     # Walkable catwalks are always one-way. Full solid cover belongs to obstacles.
     for index in range(_platforms.size()):
         _add_stage_body(_platforms[index], "Platform_%02d" % index, true)
+    _obstacle_records.clear()
     for index in range(_obstacles.size()):
-        _add_stage_body(_obstacles[index], "Obstacle_%02d" % index)
+        var rect := _obstacles[index]
+        var spec: Dictionary = _obstacle_specs[index] if index < _obstacle_specs.size() else {}
+        var body := _add_stage_body(rect, "Obstacle_%02d" % index)
+        var maximum := _obstacle_max_hp(String(spec.get("kind", "crate")))
+        _obstacle_records.append({"rect": rect, "spec": spec.duplicate(true), "hp": maximum, "max_hp": maximum, "body": body})
 
-func _add_stage_body(rect: Rect2, body_name: String, one_way := false) -> void:
+func _add_stage_body(rect: Rect2, body_name: String, one_way := false) -> StaticBody2D:
     if rect.size.x <= 0.0 or rect.size.y <= 0.0:
-        return
+        return null
     var body := StaticBody2D.new()
     body.name = body_name
     body.position = rect.get_center()
@@ -332,6 +344,7 @@ func _add_stage_body(rect: Rect2, body_name: String, one_way := false) -> void:
         collision.one_way_collision_margin = PLATFORM_ONE_WAY_MARGIN
     body.add_child(collision)
     _map_geometry_root.add_child(body)
+    return body
 
 func _point_hits_stage_geometry(point: Vector2) -> bool:
     if point.y >= _floor_y:
@@ -1074,6 +1087,104 @@ func _update_convoy_setpiece(setpiece: Dictionary, delta: float) -> void:
         visual.visible = false
         setpiece["_complete"] = true
 
+# Material-based durability keeps every authored piece of cover destructible
+# without changing map manifests or invalidating existing stage revisions.
+func _obstacle_max_hp(kind: String) -> int:
+    match kind:
+        "crate", "barrels": return 66
+        "crate_stack", "cargo_crates", "fallen_log", "barricade": return 110
+        "sandbags", "bollards", "root_mass": return 132
+        "container_stack", "rockfall", "stone_ruin": return 220
+        "bunker_block": return 330
+        _: return 110
+
+func _obstacle_health() -> Array:
+    var result := []
+    for item in _obstacle_records:
+        result.append(int(item["hp"]))
+    return result
+
+func _refresh_active_obstacles() -> void:
+    _obstacles.clear()
+    _obstacle_specs.clear()
+    var wreckage: Array[Dictionary] = []
+    for item in _obstacle_records:
+        if int(item["hp"]) > 0:
+            _obstacles.append(item["rect"])
+            var spec: Dictionary = item["spec"].duplicate(true)
+            spec["_damage_ratio"] = 1.0 - float(item["hp"]) / maxf(1.0, float(item["max_hp"]))
+            _obstacle_specs.append(spec)
+        else:
+            wreckage.append({"rect": item["rect"], "kind": String(item["spec"].get("kind", "crate"))})
+    if is_instance_valid(environment_visual):
+        environment_visual.update_obstacles(_obstacles, _obstacle_specs, wreckage)
+
+func _restore_obstacle_health(values: Array) -> void:
+    # Old snapshots have no obstacle health; their authored cover starts whole.
+    for index in range(_obstacle_records.size()):
+        var item := _obstacle_records[index]
+        item["hp"] = int(values[index]) if index < values.size() else int(item["max_hp"])
+        var body := item.get("body") as StaticBody2D
+        if body != null:
+            var collision := body.get_node_or_null("CollisionShape2D") as CollisionShape2D
+            if collision != null:
+                collision.disabled = int(item["hp"]) <= 0
+        _obstacle_records[index] = item
+    _refresh_active_obstacles()
+
+func _damage_obstacle(index: int, damage: int) -> void:
+    if index < 0 or index >= _obstacle_records.size() or damage <= 0:
+        return
+    var item := _obstacle_records[index]
+    if int(item["hp"]) <= 0:
+        return
+    item["hp"] = maxi(0, int(item["hp"]) - damage)
+    if int(item["hp"]) == 0:
+        var body := item.get("body") as StaticBody2D
+        if body != null:
+            var collision := body.get_node_or_null("CollisionShape2D") as CollisionShape2D
+            if collision != null:
+                collision.set_deferred("disabled", true)
+        _obstacle_records[index] = item
+        _refresh_active_obstacles()
+        var rect: Rect2 = item["rect"]
+        var surface := ImpactVisual.obstacle_surface(String(item["spec"].get("kind", "crate")))
+        var directions := [Vector2.LEFT, Vector2.RIGHT, Vector2.UP] if not _reduced_motion else [Vector2.UP]
+        for direction in directions:
+            impact_fx.append({"position": rect.get_center(), "incoming": direction, "weapon": "pistol", "hostile": false, "surface": surface, "seed": float(index % 3) * 0.3, "age": 0.0, "duration": 0.26})
+    else:
+        _obstacle_records[index] = item
+        _refresh_active_obstacles()
+
+func _obstacle_index_at(point: Vector2, player_clearance: bool) -> int:
+    for index in range(_obstacle_records.size()):
+        var item := _obstacle_records[index]
+        var rect: Rect2 = item["rect"]
+        if int(item["hp"]) <= 0 or not rect.has_point(point):
+            continue
+        if player_clearance and _player_projectile_clears_low_cover(point, rect):
+            continue
+        return index
+    return -1
+
+func _damage_obstacle_at(point: Vector2, damage: int, player_clearance: bool) -> bool:
+    var index := _obstacle_index_at(point, player_clearance)
+    if index < 0:
+        return false
+    _damage_obstacle(index, damage)
+    return true
+
+func _damage_obstacles_in_radius(position: Vector2, radius: float, damage: int) -> void:
+    for index in range(_obstacle_records.size()):
+        var item := _obstacle_records[index]
+        if int(item["hp"]) <= 0:
+            continue
+        var rect: Rect2 = item["rect"]
+        var closest := Vector2(clampf(position.x, rect.position.x, rect.end.x), clampf(position.y, rect.position.y, rect.end.y))
+        var distance := position.distance_to(closest)
+        if distance <= radius:
+            _damage_obstacle(index, _explosion_damage(damage, distance, radius))
+
 func _damage_destructible_at(point: Vector2, damage: int) -> bool:
     for index in range(_destructible_setpieces.size()):
         var item := _destructible_setpieces[index]
@@ -1180,6 +1291,7 @@ func _update_artillery_barrage(setpiece: Dictionary, delta: float) -> void:
         var damage := int(setpiece.get("damage", 90))
         _damage_destructibles_in_radius(target, radius, damage)
         _damage_bunkers_in_radius(target, radius, damage)
+        _damage_obstacles_in_radius(target, radius, damage)
         if Vector2(player.global_position).distance_to(target) <= minf(radius, ARTILLERY_PLAYER_DAMAGE_RADIUS):
             player.take_damage(1)
         setpiece["_salvos_left"] = maxi(0, int(setpiece.get("_salvos_left", 0)) - 1)
@@ -1388,112 +1500,134 @@ func _sync_boss_visual() -> void:
         int(boss["max_hp"]),
     )
 
+func _projectile_steps(velocity: Vector2, delta: float) -> int:
+    return clampi(ceili(velocity.length() * maxf(0.0, delta) / PROJECTILE_MAX_STEP), 1, MAX_PROJECTILE_STEPS)
+
 func _update_projectiles(delta: float) -> void:
     for index in range(projectiles.size() - 1, -1, -1):
         var projectile := projectiles[index]
-        var position: Vector2 = projectile["position"]
         var velocity: Vector2 = projectile["velocity"]
-        position += velocity * delta
-        projectile["position"] = position
-        projectiles[index] = projectile
+        var steps := _projectile_steps(velocity, delta)
+        var movement := velocity * delta / float(steps)
+        var removed := false
+        for _step in range(steps):
+            projectile["position"] = Vector2(projectile["position"]) + movement
+            projectiles[index] = projectile
+            if _resolve_player_projectile(projectile):
+                projectiles.remove_at(index)
+                removed = true
+                break
+        if not removed:
+            projectiles[index] = projectile
 
-        var direct_destructible_damage := 0 if bool(projectile["explosive"]) else int(projectile["damage"])
-        if _damage_destructible_at(position, direct_destructible_damage):
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                )
-            projectiles.remove_at(index)
+func _resolve_player_projectile(projectile: Dictionary) -> bool:
+    var position: Vector2 = projectile["position"]
+    var velocity: Vector2 = projectile["velocity"]
+    var direct_destructible_damage := 0 if bool(projectile["explosive"]) else int(projectile["damage"])
+    if _damage_destructible_at(position, direct_destructible_damage):
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+            )
+        return true
+
+    var direct_bunker_damage := 0 if bool(projectile["explosive"]) else int(projectile["damage"])
+    if _damage_bunker_at(position, direct_bunker_damage):
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+                "concrete",
+            )
+        return true
+
+    var obstacle_index := _obstacle_index_at(position, not bool(projectile["explosive"]))
+    if obstacle_index >= 0:
+        var obstacle_surface := ImpactVisual.obstacle_surface(String(_obstacle_records[obstacle_index]["spec"].get("kind", "crate")))
+        _damage_obstacle(obstacle_index, direct_destructible_damage)
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(position, velocity, String(projectile.get("weapon", "pistol")), false, obstacle_surface)
+        return true
+
+    if _point_hits_player_projectile_geometry(position, bool(projectile["explosive"])):
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+                _impact_surface_at(position, false),
+            )
+        return true
+
+    var hit_target := false
+    for enemy_index in range(enemies.size()):
+        var enemy := enemies[enemy_index]
+        if int(enemy["hp"]) <= 0:
             continue
-
-        var direct_bunker_damage := 0 if bool(projectile["explosive"]) else int(projectile["damage"])
-        if _damage_bunker_at(position, direct_bunker_damage):
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                    "concrete",
-                )
-            projectiles.remove_at(index)
+        if not _enemy_rect(enemy).has_point(position):
             continue
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+                "body",
+            )
+            enemy["hp"] = maxi(0, int(enemy["hp"]) - int(projectile["damage"]))
+            enemies[enemy_index] = enemy
+            if _enemy_is_static_sentry(enemy):
+                _raise_enemy_alarm(enemy_index)
+                enemy = enemies[enemy_index]
+            _sync_enemy_visual(enemy, 0.0)
+        hit_target = true
+        break
 
-        if _point_hits_player_projectile_geometry(position, bool(projectile["explosive"])):
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                    _impact_surface_at(position, false),
-                )
-            projectiles.remove_at(index)
-            continue
+    if not hit_target and boss_spawned and not boss_defeated and _boss_rect().has_point(position):
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+                "metal",
+            )
+            boss["hp"] = maxi(0, int(boss["hp"]) - int(projectile["damage"]))
+            _sync_boss_visual()
+            if int(boss["hp"]) <= 0:
+                _defeat_boss()
+        hit_target = true
 
-        var hit_target := false
-        for enemy_index in range(enemies.size()):
-            var enemy := enemies[enemy_index]
-            if int(enemy["hp"]) <= 0:
-                continue
-            if not _enemy_rect(enemy).has_point(position):
-                continue
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                    "body",
-                )
-                enemy["hp"] = maxi(0, int(enemy["hp"]) - int(projectile["damage"]))
-                enemies[enemy_index] = enemy
-                if _enemy_is_static_sentry(enemy):
-                    _raise_enemy_alarm(enemy_index)
-                    enemy = enemies[enemy_index]
-                _sync_enemy_visual(enemy, 0.0)
-            hit_target = true
-            break
+    if hit_target:
+        return true
 
-        if not hit_target and boss_spawned and not boss_defeated and _boss_rect().has_point(position):
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                    "metal",
-                )
-                boss["hp"] = maxi(0, int(boss["hp"]) - int(projectile["damage"]))
-                _sync_boss_visual()
-                if int(boss["hp"]) <= 0:
-                    _defeat_boss()
-            hit_target = true
+    if (
+        position.x < -30.0
+        or position.x > _world_size.x + 30.0
+        or position.y < -30.0
+        or position.y > _world_size.y + 30.0
+    ):
+        return true
 
-        if hit_target:
-            projectiles.remove_at(index)
-            continue
-
-        if (
-            position.x < -30.0
-            or position.x > _world_size.x + 30.0
-            or position.y < -30.0
-            or position.y > _world_size.y + 30.0
-        ):
-            projectiles.remove_at(index)
+    return false
 
 func _update_grenades(delta: float) -> void:
     for index in range(thrown_grenades.size() - 1, -1, -1):
@@ -1524,6 +1658,7 @@ func _explode_player_weapon(position: Vector2, radius: float, damage: int) -> vo
     _add_explosion_fx(position, radius)
     _damage_bunkers_in_radius(position, radius, damage)
     _damage_destructibles_in_radius(position, radius, damage)
+    _damage_obstacles_in_radius(position, radius, damage)
     for enemy_index in range(enemies.size()):
         var enemy := enemies[enemy_index]
         if int(enemy["hp"]) <= 0:
@@ -2662,54 +2797,63 @@ func _update_enemy_projectiles(delta: float) -> void:
     var player_hitbox: Rect2 = player.combat_hitbox_rect()
     for index in range(enemy_projectiles.size() - 1, -1, -1):
         var projectile := enemy_projectiles[index]
-        var position: Vector2 = projectile["position"]
         var velocity: Vector2 = projectile["velocity"]
-        position += velocity * delta
-        projectile["position"] = position
-        enemy_projectiles[index] = projectile
+        var steps := _projectile_steps(velocity, delta)
+        var movement := velocity * delta / float(steps)
+        for _step in range(steps):
+            projectile["position"] = Vector2(projectile["position"]) + movement
+            enemy_projectiles[index] = projectile
+            var result := _resolve_enemy_projectile(projectile, player_hitbox)
+            if result != 0:
+                # Remove first: lethal damage can synchronously clear this array.
+                enemy_projectiles.remove_at(index)
+                if result == 2:
+                    player.take_damage(1)
+                    if player.dead or player.is_game_over:
+                        return
+                break
 
-        if _point_hits_stage_geometry(position):
-            if bool(projectile["explosive"]):
-                _add_explosion_fx(position, PANZER_BLAST_RADIUS)
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    true,
-                    _impact_surface_at(position, true),
-                )
-            enemy_projectiles.remove_at(index)
-            continue
+# 0 = still flying, 1 = scenery/outside, 2 = player hit.
+func _resolve_enemy_projectile(projectile: Dictionary, player_hitbox: Rect2) -> int:
+    var position: Vector2 = projectile["position"]
+    var velocity: Vector2 = projectile["velocity"]
+    if _point_hits_stage_geometry(position):
+        var weapon := String(projectile.get("weapon", "pistol"))
+        var impact_surface := _impact_surface_at(position, true)
+        var damage := int(PlayerWeaponData.WEAPONS.get(weapon, PlayerWeaponData.WEAPONS["pistol"])["damage"])
+        if bool(projectile["explosive"]):
+            _add_explosion_fx(position, PANZER_BLAST_RADIUS)
+            _damage_obstacles_in_radius(position, PANZER_BLAST_RADIUS, damage)
+            _damage_destructibles_in_radius(position, PANZER_BLAST_RADIUS, damage)
+        else:
+            _damage_obstacle_at(position, damage, false)
+            _damage_destructible_at(position, damage)
+            _add_impact_fx(position, velocity, weapon, true, impact_surface)
+        return 1
 
-        if not player.dead and player_hitbox.has_point(position):
-            if bool(projectile["explosive"]):
-                _add_explosion_fx(position, PANZER_BLAST_RADIUS)
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    true,
-                    "body",
-                )
+    if not player.dead and player_hitbox.has_point(position):
+        if bool(projectile["explosive"]):
+            _add_explosion_fx(position, PANZER_BLAST_RADIUS)
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                true,
+                "body",
+            )
 
-            # Consume the projectile before damage signals can mutate the whole
-            # hostile-projectile array. A lethal hit emits player_died
-            # synchronously and that handler clears enemy_projectiles.
-            enemy_projectiles.remove_at(index)
-            player.take_damage(1)
-            if player.dead or player.is_game_over:
-                return
-            continue
+        return 2
 
-        if (
-            position.x < -30.0
-            or position.x > _world_size.x + 30.0
-            or position.y < -30.0
-            or position.y > _world_size.y + 30.0
-        ):
-            enemy_projectiles.remove_at(index)
+    if (
+        position.x < -30.0
+        or position.x > _world_size.x + 30.0
+        or position.y < -30.0
+        or position.y > _world_size.y + 30.0
+    ):
+        return 1
+
+    return 0
 
 func _pickup_quantity(kind: String) -> int:
     match kind:
