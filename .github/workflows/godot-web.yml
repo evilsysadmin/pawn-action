@@ -117,6 +117,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_traversal_plan_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_industrial_temporal_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_pursuit_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_cover_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_muzzle_alignment_smoke.gd
           PAWN_SLUG_STAGE=industrial_front_v1 bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/bishop_suppression_origin_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/touch_controls_smoke.gd
