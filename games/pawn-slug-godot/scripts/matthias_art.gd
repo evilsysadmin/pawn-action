@@ -308,6 +308,7 @@ const WALK_CYCLE_HZ_MAX := 1.60
 # This also narrows the walk -> run cadence jump while preserving stride phase.
 const RUN_CYCLE_HZ_MIN := 1.70
 const RUN_CYCLE_HZ_MAX := 2.00
+const MACHINEGUN_RUN_CYCLE_MULTIPLIER := 1.35
 const WALK_BOB_PX := 0.65
 const RUN_BOB_PX := 1.65
 const RUN_LEAN_DEGREES := 1.35
@@ -1000,12 +1001,20 @@ func _sync_directional_legs(speed: float, on_floor: bool, crouching: bool, carri
     if _directional_legs == null or _body == null:
         return
     var frames := _body.sprite_frames
+    var trusted_locomotion_bank := (
+        _v6_sha_by_weapon.has(_rendered_weapon)
+        or _v9_ready_by_weapon.has(_rendered_weapon)
+    )
     var eligible := (
         _body_ready and not _dead and _hurt_remaining <= 0.0
         and on_floor and not crouching and speed > 0.08
-        and _rendered_weapon == "pistol" and _v6_sha_by_weapon.has("pistol")
-        and frames != null and frames.has_meta(DIAGONAL_PREVIEW_META)
-        and _one_shot_action in ["shoot_diag_up", "shoot_diag_down"]
+        # A verified full bank can safely supply matching run frames beneath
+        # authored directional firing poses. The diagonal-preview marker is
+        # pistol-specific; other weapons use their own admitted atlas identity.
+        and trusted_locomotion_bank
+        and frames != null
+        and _one_shot_action in ["shoot_up", "shoot_down", "shoot_diag_up", "shoot_diag_down"]
+        and frames.has_animation(_one_shot_action)
     )
     if not eligible:
         _hide_directional_legs()
@@ -1025,6 +1034,7 @@ func _sync_directional_legs(speed: float, on_floor: bool, crouching: bool, carri
         var frame_position := fposmod(phase, 1.0) * float(frames.get_frame_count(action))
         _directional_legs.set_frame_and_progress(int(floor(frame_position)), frame_position - floor(frame_position))
     var ratio := clampf(speed, 0.0, 1.0)
+    var stride_scale := V9_BODY_SCALE if _v9_ready_by_weapon.has(_rendered_weapon) else BODY_SCALE
     var cycle_hz := WALK_CYCLE_HZ_MIN
     if action == "run":
         var run_t := clampf((ratio - RUN_EXIT_SPEED_RATIO) / maxf(0.001, 1.0 - RUN_EXIT_SPEED_RATIO), 0.0, 1.0)
@@ -1032,9 +1042,14 @@ func _sync_directional_legs(speed: float, on_floor: bool, crouching: bool, carri
     else:
         var walk_t := clampf(ratio / RUN_ENTER_SPEED_RATIO, 0.0, 1.0)
         cycle_hz = lerpf(WALK_CYCLE_HZ_MIN, WALK_CYCLE_HZ_MAX, smoothstep(0.0, 1.0, walk_t))
+    if _rendered_weapon == "machinegun" and action == "run":
+        cycle_hz *= MACHINEGUN_RUN_CYCLE_MULTIPLIER
     _directional_legs.speed_scale = float(frames.get_frame_count(action)) * cycle_hz / maxf(0.001, frames.get_animation_speed(action))
-    _directional_legs.position = Vector2(0.0, float(_full_body_y_by_weapon.get("pistol", PISTOL_VERTICAL_PREVIEW_BODY_Y)))
-    _directional_legs.scale = Vector2(BODY_SCALE, BODY_SCALE)
+    _directional_legs.position = Vector2(
+        0.0,
+        float(_full_body_y_by_weapon.get(_rendered_weapon, PISTOL_VERTICAL_PREVIEW_BODY_Y)),
+    )
+    _directional_legs.scale = Vector2(stride_scale, stride_scale)
     _upper_clip.set_shader_parameter("cut_y", (STRIDE_SEAM_Y - _body.position.y) / _body.scale.y)
     _lower_clip.set_shader_parameter("cut_y", (STRIDE_SEAM_Y - _directional_legs.position.y) / _directional_legs.scale.y)
     _body.material = _upper_clip
@@ -2427,6 +2442,8 @@ func _sync_locomotion_playback(horizontal_speed_ratio: float) -> void:
     else:
         var walk_t := clampf(ratio / RUN_ENTER_SPEED_RATIO, 0.0, 1.0)
         cycle_hz = lerpf(WALK_CYCLE_HZ_MIN, WALK_CYCLE_HZ_MAX, smoothstep(0.0, 1.0, walk_t))
+    if _rendered_weapon == "machinegun" and _action == "run":
+        cycle_hz *= MACHINEGUN_RUN_CYCLE_MULTIPLIER
 
     # Let AnimatedSprite2D advance on the render clock. The old manual
     # floor(accumulator) stepping was quantized to the 60 Hz physics tick, so an
