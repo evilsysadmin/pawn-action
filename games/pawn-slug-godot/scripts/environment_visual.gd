@@ -501,6 +501,18 @@ func _draw_industrial_platform_panels(platform: Rect2, trim: Color, platform_ind
         if panel.size.x >= 28.0 and panel.size.y >= 9.0 and variation > 0.60:
             var scratch := Vector2(panel.position.x + 9.0, panel.end.y - 3.0)
             draw_line(scratch, scratch + Vector2(8.0, -2.0), Color(trim.r, trim.g, trim.b, 0.40), 1.0)
+        # Alternate recessed ventilation slots with service plates so adjacent
+        # gantries do not all read as the same repeated steel beam.
+        if panel.size.x >= 28.0 and panel.size.y >= 9.0:
+            if variation < 0.28:
+                var slot_y := panel.position.y + 3.0
+                for slot in range(3):
+                    var slot_x := panel.get_center().x - 9.0 + float(slot) * 6.0
+                    draw_line(Vector2(slot_x, slot_y), Vector2(slot_x + 3.0, slot_y), Color("10191d"), 1.5)
+            elif variation > 0.78:
+                var plate := Rect2(panel.get_center() - Vector2(7.0, 3.0), Vector2(14.0, 6.0))
+                draw_rect(plate, Color("1b292e"), true)
+                draw_line(plate.position + Vector2(2.0, 2.0), plate.position + Vector2(12.0, 2.0), Color(0.71, 0.56, 0.30, 0.65), 1.0)
     # Keep the gold navigation edge bright and continuous, above the new face.
     draw_line(platform.position, Vector2(platform.end.x, platform.position.y), trim, 3.0)
 
