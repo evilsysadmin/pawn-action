@@ -15,7 +15,7 @@ func expect(ok: bool, message: String) -> void:
 func _frames() -> SpriteFrames:
     var result := SpriteFrames.new()
     result.remove_animation("default")
-    for action in ["idle", "walk", "run", "jump", "fall", "land", "hurt", "die", "shoot_diag_up", "shoot_diag_down"]:
+    for action in ["idle", "walk", "run", "jump", "fall", "land", "hurt", "die", "shoot_up", "shoot_down", "shoot_diag_up", "shoot_diag_down"]:
         result.add_animation(action)
         result.set_animation_loop(action, action in ["idle", "walk", "run", "fall"])
         result.set_animation_speed(action, 12.0)
@@ -61,12 +61,53 @@ func _run() -> void:
     art.update_visual(0.0, 1.0, false, false, false, -100.0, 1.0, false)
     expect(not art._directional_legs.visible, "airborne pose never uses grounded running legs")
     frames.remove_meta(MatthiasArt.DIAGONAL_PREVIEW_META)
+    art._v6_sha_by_weapon.erase("pistol")
     art.update_visual(0.0, 1.0, true, false, false, 0.0, 1.0, true)
     expect(not art._directional_legs.visible, "unverified atlases never use the composite")
     art.set_combat_state(0.0, 0.0, true, 0.0)
     expect(not art._directional_legs.visible and art._body.material == null, "death hides the auxiliary stride")
-    art._v6_sha_by_weapon.erase("pistol")
+
+    var smg = ArtProbe.new()
+    root.add_child(smg)
+    var smg_frames := _frames()
+    smg_frames.remove_meta(MatthiasArt.DIAGONAL_PREVIEW_META)
+    smg._body.sprite_frames = smg_frames
+    smg._body.visible = true
+    smg._body_ready = true
+    smg._using_full_atlas = true
+    smg._weapon = "machinegun"
+    smg._rendered_weapon = "machinegun"
+    smg._v9_ready_by_weapon["machinegun"] = true
+    smg._full_body_y_by_weapon["machinegun"] = -17.0
+    smg._body.position.y = -17.0
+    smg._action = "run"
+    smg._body.play("run")
+    smg.set_aim_direction(Vector2(0, -1))
+    smg.update_visual(0.0, 1.0, true, false, false, 0.0, 1.0, true)
+    expect(smg._body.animation == "shoot_up", "moving machinegun vertical fire keeps its authored upper pose")
+    expect(smg._directional_legs.visible and smg._directional_legs.animation == "run", "moving machinegun vertical fire overlays running legs")
+    expect(smg._directional_legs.speed_scale >= MatthiasArt.MACHINEGUN_RUN_CYCLE_MULTIPLIER, "machinegun firing stride uses the quicker run cadence")
+    var smg_stride_frames := {}
+    for i in range(7):
+        smg_stride_frames[smg._directional_legs.frame] = true
+        await create_timer(0.055).timeout
+        smg.update_visual(0.055, 1.0, true, false, false, 0.0, 1.0, false)
+    expect(smg_stride_frames.size() >= 3, "machinegun stride advances continuously through its firing pose")
+    smg.set_aim_direction(Vector2(0, 1))
+    smg.update_visual(0.0, 1.0, true, false, false, 0.0, 1.0, true)
+    expect(smg._body.animation == "shoot_down" and smg._directional_legs.visible, "downward machinegun fire keeps moving legs")
+    smg.update_visual(0.0, 0.0, true, false, false, 0.0, 1.0, true)
+    expect(not smg._directional_legs.visible and smg._body.material == null, "stationary machinegun aiming uses its complete pose")
+    smg._one_shot_action = ""
+    smg._action = "run"
+    smg._body.play("run")
+    smg.update_visual(0.0, 1.0, true, false, false, 0.0, 1.0, false)
+    expect(smg._body.speed_scale >= MatthiasArt.MACHINEGUN_RUN_CYCLE_MULTIPLIER, "plain machinegun run uses the quicker cadence")
+    smg.set_combat_state(0.0, 0.0, true, 0.0)
     art._full_body_y_by_weapon.erase("pistol")
+    smg._v9_ready_by_weapon.erase("machinegun")
+    smg._full_body_y_by_weapon.erase("machinegun")
     art.free()
+    smg.free()
     print("DIAGONAL_STRIDE_SMOKE failures=", failures)
     quit(1 if failures else 0)
