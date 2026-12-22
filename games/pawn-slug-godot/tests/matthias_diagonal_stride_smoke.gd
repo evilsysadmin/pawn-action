@@ -84,13 +84,13 @@ func _run() -> void:
     smg._body.play("run")
     smg.update_visual(0.0, 1.0, true, false, false, 0.0, 1.0, false)
     expect(smg._body.animation == "run", "machinegun running keeps its upper-body run pose")
-    expect(smg._directional_legs.visible and smg._directional_legs.animation == "walk", "machinegun run overlays the more articulated lower-body stride")
+    expect(smg._directional_legs.visible and smg._directional_legs.animation == "run", "machinegun run overlays its full running stride")
     expect(smg._directional_legs.z_index == 0, "machinegun stride renders in front of the stage background")
     expect(smg._body.material == smg._upper_clip, "machinegun run clips the upper body at the stride seam")
     smg.set_aim_direction(Vector2(0, -1))
     smg.update_visual(0.0, 1.0, true, false, false, 0.0, 1.0, true)
     expect(smg._body.animation == "shoot_up", "moving machinegun vertical fire keeps its authored upper pose")
-    expect(smg._directional_legs.visible and smg._directional_legs.animation == "walk", "moving machinegun vertical fire overlays articulated running legs")
+    expect(smg._directional_legs.visible and smg._directional_legs.animation == "run", "moving machinegun vertical fire overlays its full running stride")
     expect(smg._directional_legs.speed_scale >= MatthiasArt.MACHINEGUN_RUN_CYCLE_MULTIPLIER, "machinegun firing stride uses the quicker run cadence")
     var smg_stride_frames := {}
     for i in range(7):
