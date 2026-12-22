@@ -1005,6 +1005,15 @@ func _sync_directional_legs(speed: float, on_floor: bool, crouching: bool, carri
         _v6_sha_by_weapon.has(_rendered_weapon)
         or _v9_ready_by_weapon.has(_rendered_weapon)
     )
+    var machinegun_running := (
+        _rendered_weapon == "machinegun"
+        and speed > RUN_ENTER_SPEED_RATIO
+    )
+    var directional_fire_pose := (
+        _one_shot_action in ["shoot_up", "shoot_down", "shoot_diag_up", "shoot_diag_down"]
+        and frames != null
+        and frames.has_animation(_one_shot_action)
+    )
     var eligible := (
         _body_ready and not _dead and _hurt_remaining <= 0.0
         and on_floor and not crouching and speed > 0.08
@@ -1013,15 +1022,14 @@ func _sync_directional_legs(speed: float, on_floor: bool, crouching: bool, carri
         # pistol-specific; other weapons use their own admitted atlas identity.
         and trusted_locomotion_bank
         and frames != null
-        and _one_shot_action in ["shoot_up", "shoot_down", "shoot_diag_up", "shoot_diag_down"]
-        and frames.has_animation(_one_shot_action)
+        and (machinegun_running or directional_fire_pose)
     )
     if not eligible:
         _hide_directional_legs()
         return
 
-    var action := "run" if speed > RUN_ENTER_SPEED_RATIO else "walk"
-    if _directional_legs.visible and _directional_legs.animation == "run" and speed > RUN_EXIT_SPEED_RATIO:
+    var action := "walk" if machinegun_running else ("run" if speed > RUN_ENTER_SPEED_RATIO else "walk")
+    if not machinegun_running and _directional_legs.visible and _directional_legs.animation == "run" and speed > RUN_EXIT_SPEED_RATIO:
         action = "run"
     if not frames.has_animation(action) or frames.get_frame_count(action) <= 1:
         _hide_directional_legs()
@@ -1036,13 +1044,13 @@ func _sync_directional_legs(speed: float, on_floor: bool, crouching: bool, carri
     var ratio := clampf(speed, 0.0, 1.0)
     var stride_scale := V9_BODY_SCALE if _v9_ready_by_weapon.has(_rendered_weapon) else BODY_SCALE
     var cycle_hz := WALK_CYCLE_HZ_MIN
-    if action == "run":
+    if action == "run" or machinegun_running:
         var run_t := clampf((ratio - RUN_EXIT_SPEED_RATIO) / maxf(0.001, 1.0 - RUN_EXIT_SPEED_RATIO), 0.0, 1.0)
         cycle_hz = lerpf(RUN_CYCLE_HZ_MIN, RUN_CYCLE_HZ_MAX, smoothstep(0.0, 1.0, run_t))
     else:
         var walk_t := clampf(ratio / RUN_ENTER_SPEED_RATIO, 0.0, 1.0)
         cycle_hz = lerpf(WALK_CYCLE_HZ_MIN, WALK_CYCLE_HZ_MAX, smoothstep(0.0, 1.0, walk_t))
-    if _rendered_weapon == "machinegun" and action == "run":
+    if machinegun_running:
         cycle_hz *= MACHINEGUN_RUN_CYCLE_MULTIPLIER
     _directional_legs.speed_scale = float(frames.get_frame_count(action)) * cycle_hz / maxf(0.001, frames.get_animation_speed(action))
     _directional_legs.position = Vector2(
@@ -1161,7 +1169,9 @@ func _build_nodes() -> void:
     _directional_legs.name = "DirectionalStride"
     _directional_legs.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
     _directional_legs.visible = false
-    _directional_legs.z_index = -1
+    # Keep the lower-body overlay above the scene background. Its shader clips
+    # away everything above the seam, so it cannot cover the torso or weapon.
+    _directional_legs.z_index = 0
     _fx_root.add_child(_directional_legs)
     var clip_shader := Shader.new()
     clip_shader.code = STRIDE_CLIP_SHADER

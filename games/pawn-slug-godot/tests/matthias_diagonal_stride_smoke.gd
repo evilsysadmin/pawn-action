@@ -77,15 +77,20 @@ func _run() -> void:
     smg._using_full_atlas = true
     smg._weapon = "machinegun"
     smg._rendered_weapon = "machinegun"
-    smg._v9_ready_by_weapon["machinegun"] = true
+    smg._v6_sha_by_weapon["machinegun"] = MatthiasArt.V6_ATLAS_SHA256["machinegun"]
     smg._full_body_y_by_weapon["machinegun"] = -17.0
     smg._body.position.y = -17.0
     smg._action = "run"
     smg._body.play("run")
+    smg.update_visual(0.0, 1.0, true, false, false, 0.0, 1.0, false)
+    expect(smg._body.animation == "run", "machinegun running keeps its upper-body run pose")
+    expect(smg._directional_legs.visible and smg._directional_legs.animation == "walk", "machinegun run overlays the more articulated lower-body stride")
+    expect(smg._directional_legs.z_index == 0, "machinegun stride renders in front of the stage background")
+    expect(smg._body.material == smg._upper_clip, "machinegun run clips the upper body at the stride seam")
     smg.set_aim_direction(Vector2(0, -1))
     smg.update_visual(0.0, 1.0, true, false, false, 0.0, 1.0, true)
     expect(smg._body.animation == "shoot_up", "moving machinegun vertical fire keeps its authored upper pose")
-    expect(smg._directional_legs.visible and smg._directional_legs.animation == "run", "moving machinegun vertical fire overlays running legs")
+    expect(smg._directional_legs.visible and smg._directional_legs.animation == "walk", "moving machinegun vertical fire overlays articulated running legs")
     expect(smg._directional_legs.speed_scale >= MatthiasArt.MACHINEGUN_RUN_CYCLE_MULTIPLIER, "machinegun firing stride uses the quicker run cadence")
     var smg_stride_frames := {}
     for i in range(7):
@@ -105,7 +110,7 @@ func _run() -> void:
     expect(smg._body.speed_scale >= MatthiasArt.MACHINEGUN_RUN_CYCLE_MULTIPLIER, "plain machinegun run uses the quicker cadence")
     smg.set_combat_state(0.0, 0.0, true, 0.0)
     art._full_body_y_by_weapon.erase("pistol")
-    smg._v9_ready_by_weapon.erase("machinegun")
+    smg._v6_sha_by_weapon.erase("machinegun")
     smg._full_body_y_by_weapon.erase("machinegun")
     art.free()
     smg.free()
