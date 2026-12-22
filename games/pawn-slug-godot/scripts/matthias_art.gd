@@ -1028,7 +1028,9 @@ func _sync_directional_legs(speed: float, on_floor: bool, crouching: bool, carri
         _hide_directional_legs()
         return
 
-    var action := "walk" if machinegun_running else ("run" if speed > RUN_ENTER_SPEED_RATIO else "walk")
+    # The SMG walk bank has almost no lower-body travel. Keep its authored
+    # running stride underneath the upper-body pose while firing or sprinting.
+    var action := "run" if machinegun_running or speed > RUN_ENTER_SPEED_RATIO else "walk"
     if not machinegun_running and _directional_legs.visible and _directional_legs.animation == "run" and speed > RUN_EXIT_SPEED_RATIO:
         action = "run"
     if not frames.has_animation(action) or frames.get_frame_count(action) <= 1:
