@@ -50,6 +50,15 @@
       "one_way": true
     },
     {
+      "x": 438,
+      "y": 410,
+      "w": 100,
+      "h": 20,
+      "kind": "service_ledge",
+      "material": "metal",
+      "one_way": true
+    },
+    {
       "x": 520,
       "y": 342,
       "w": 132,
