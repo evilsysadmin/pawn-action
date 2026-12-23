@@ -158,11 +158,19 @@ try {
   const host = 'https://staging.pawnaction.shadowops.dpdns.org';
   const phases = [];
   let presenceNavigations = 0, authRefreshes = 0;
-  await presencePage.clock.install();
   await presencePage.addInitScript(() => {
     window.Engine = class {startGame(){return Promise.resolve();}};
     window.__fixturePresenceHidden = false;
+    window.__fixturePresenceNow = 0;
     Object.defineProperty(document,'hidden',{get:()=>window.__fixturePresenceHidden});
+    // Control the 30s presence timer without replacing the Performance
+    // object: production requires the actual navigation Server-Timing.
+    Object.defineProperty(performance,'now',{value:()=>window.__fixturePresenceNow});
+    const interval = window.setInterval.bind(window);
+    window.setInterval = (callback,delay,...args) => {
+      if (delay === 30000) {window.__fixturePresencePulse = callback;return 1;}
+      return interval(callback,delay,...args);
+    };
   });
   await presencePage.route('**/*', route => {
     const req = route.request();
@@ -177,32 +185,34 @@ try {
     if (req.url() === host + '/') {
       if (req.method() === 'HEAD') return route.fulfill({status:200,headers:{'X-Pawn-Action-Release':first}});
       presenceNavigations++;
-      return route.fulfill({status:200,contentType:'text/html',body:html,headers:{'Server-Timing':'pawn-release;desc="'+first+'"'}});
+      return route.fulfill({status:200,contentType:'text/html',body:html,headers:{'Server-Timing':'pawn-release;desc="'+first+'"','Timing-Allow-Origin':host}});
     }
     return route.abort();
   });
   await presencePage.goto(host+'/');
   await presencePage.waitForFunction(()=>window.pawnActionBridge);
+  assert.equal(await presencePage.evaluate(()=>performance.getEntriesByType('navigation')[0]
+    ?.serverTiming?.find(metric=>metric.name==='pawn-release')?.description),first,
+    'fixture must preserve actual navigation release evidence');
   assert.deepEqual(phases,[],'no presence before actual Godot event');
   const firstObservation = presencePage.waitForResponse(response=>response.url().endsWith('/api/pawn-action/presence'));
   await presencePage.evaluate(()=>window.pawnActionBridge.notifyParent('menu-ready'));
-  await firstObservation;
+  await (await firstObservation).finished();
+  await presencePage.evaluate(()=>Promise.resolve());
   assert.deepEqual(phases,['lobby']);
   await presencePage.evaluate(()=>window.pawnActionBridge.notifyParent('ready'));
-  await Promise.all([
-    presencePage.waitForResponse(response=>response.url().endsWith('/api/pawn-action/presence')),
-    presencePage.clock.fastForward(31000),
-  ]);
+  await presencePage.evaluate(async()=>{window.__fixturePresenceNow+=31000;await window.__fixturePresencePulse();});
   assert.deepEqual(phases,['lobby','playing']);
   await presencePage.evaluate(()=>{window.__fixturePresenceHidden=true;document.dispatchEvent(new Event('visibilitychange'));});
-  await presencePage.clock.fastForward(61000);
+  await presencePage.evaluate(async()=>{window.__fixturePresenceNow+=61000;await window.__fixturePresencePulse();});
   assert.deepEqual(phases,['lobby','playing'],'hidden tab must stop observing');
   const resumed = presencePage.waitForResponse(response=>response.url().endsWith('/api/pawn-action/presence'));
   await presencePage.evaluate(()=>{window.__fixturePresenceHidden=false;window.pawnActionBridge.notifyParent('victory');document.dispatchEvent(new Event('visibilitychange'));});
-  await resumed;
+  await (await resumed).finished();
+  await presencePage.evaluate(()=>Promise.resolve());
   assert.deepEqual(phases,['lobby','playing','results']);
   await presencePage.evaluate(()=>{window.pawnActionBridge.notifyParent('ready');window.pawnActionBridge.notifyParent('mission-save-invalid');});
-  await presencePage.clock.fastForward(31000);
+  await presencePage.evaluate(async()=>{window.__fixturePresenceNow+=31000;await window.__fixturePresencePulse();});
   assert.deepEqual(phases,['lobby','playing','results'],'invalid restore must not report gameplay');
   assert.equal(presenceNavigations,1,'telemetry rejection must not navigate');
   assert.equal(authRefreshes,0,'telemetry rejection must not renew authentication');
