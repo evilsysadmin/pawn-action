@@ -151,6 +151,63 @@ try {
   assert.equal(await updatePage.locator('#release-notice').isHidden(), true);
   await updates.close();
 
+  // Synthetic canonical navigation with actual shell. Phase comes from the
+  // existing real Godot events exercised by the menu/runtime smoke.
+  const presence = await browser.newContext({viewport:{width:1280,height:720}});
+  const presencePage = await presence.newPage();
+  const host = 'https://staging.pawnaction.shadowops.dpdns.org';
+  const phases = [];
+  let presenceNavigations = 0, authRefreshes = 0;
+  await presencePage.clock.install();
+  await presencePage.addInitScript(() => {
+    window.Engine = class {startGame(){return Promise.resolve();}};
+    window.__fixturePresenceHidden = false;
+    Object.defineProperty(document,'hidden',{get:()=>window.__fixturePresenceHidden});
+  });
+  await presencePage.route('**/*', route => {
+    const req = route.request();
+    if (req.url() === host + '/api/pawn-action/presence') {
+      assert.equal(req.method(),'POST');
+      const body = req.postDataJSON();
+      assert.deepEqual(Object.keys(body),['phase']);
+      phases.push(body.phase);
+      return route.fulfill({status:401}); // telemetry failure must not renew/reload
+    }
+    if (req.url().includes('session-refresh')) { authRefreshes++; return route.abort(); }
+    if (req.url() === host + '/') {
+      if (req.method() === 'HEAD') return route.fulfill({status:200,headers:{'X-Pawn-Action-Release':first}});
+      presenceNavigations++;
+      return route.fulfill({status:200,contentType:'text/html',body:html,headers:{'Server-Timing':'pawn-release;desc="'+first+'"'}});
+    }
+    return route.abort();
+  });
+  await presencePage.goto(host+'/');
+  await presencePage.waitForFunction(()=>window.pawnActionBridge);
+  assert.deepEqual(phases,[],'no presence before actual Godot event');
+  const firstObservation = presencePage.waitForResponse(response=>response.url().endsWith('/api/pawn-action/presence'));
+  await presencePage.evaluate(()=>window.pawnActionBridge.notifyParent('menu-ready'));
+  await firstObservation;
+  assert.deepEqual(phases,['lobby']);
+  await presencePage.evaluate(()=>window.pawnActionBridge.notifyParent('ready'));
+  await Promise.all([
+    presencePage.waitForResponse(response=>response.url().endsWith('/api/pawn-action/presence')),
+    presencePage.clock.fastForward(31000),
+  ]);
+  assert.deepEqual(phases,['lobby','playing']);
+  await presencePage.evaluate(()=>{window.__fixturePresenceHidden=true;document.dispatchEvent(new Event('visibilitychange'));});
+  await presencePage.clock.fastForward(61000);
+  assert.deepEqual(phases,['lobby','playing'],'hidden tab must stop observing');
+  const resumed = presencePage.waitForResponse(response=>response.url().endsWith('/api/pawn-action/presence'));
+  await presencePage.evaluate(()=>{window.__fixturePresenceHidden=false;window.pawnActionBridge.notifyParent('victory');document.dispatchEvent(new Event('visibilitychange'));});
+  await resumed;
+  assert.deepEqual(phases,['lobby','playing','results']);
+  await presencePage.evaluate(()=>{window.pawnActionBridge.notifyParent('ready');window.pawnActionBridge.notifyParent('mission-save-invalid');});
+  await presencePage.clock.fastForward(31000);
+  assert.deepEqual(phases,['lobby','playing','results'],'invalid restore must not report gameplay');
+  assert.equal(presenceNavigations,1,'telemetry rejection must not navigate');
+  assert.equal(authRefreshes,0,'telemetry rejection must not renew authentication');
+  await presence.close();
+
   console.log('OK Pawn Action Web boot failure UI: desktop, landscape, keyboard retry, successful startup');
 } finally {
   await browser.close();
