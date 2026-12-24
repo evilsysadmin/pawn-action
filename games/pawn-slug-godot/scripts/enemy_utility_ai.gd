@@ -16,6 +16,13 @@ const INTENT_ADVANCE := "advance"
 const INTENT_TRAVERSE := "traverse"
 const INTENT_RETREAT := "retreat"
 const INTENT_EVADE := "evade"
+const INTENT_COVER := "cover"
+
+# Imperfect soldiers sometimes ignore an available position. Experienced units
+# make that mistake less often, while every rank retains a chance to do so.
+static func should_take_cover(roll: float, rank: int) -> bool:
+    var chance := clampf(0.60 + float(clampi(rank, 0, 4)) * 0.06, 0.0, 0.84)
+    return clampf(roll, 0.0, 1.0) < chance
 
 # A decision tick is not permission to abort a committed action.
 # Urgent hazards and expired target memory may interrupt immediately.

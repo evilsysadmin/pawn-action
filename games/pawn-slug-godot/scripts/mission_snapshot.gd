@@ -62,6 +62,7 @@ static func capture(runtime) -> Dictionary:
             "moving": _capture_bodies(runtime._moving_platforms, ["id", "elapsed"]),
             "collapsing": _capture_bodies(runtime._collapsing_platforms, ["id", "state", "timer", "elapsed", "velocity"]),
             "destructible": _capture_bodies(runtime._destructible_setpieces, ["id", "hp", "destroyed"]),
+            "obstacle_hp": runtime._obstacle_health(),
             "boss": runtime.boss.duplicate(true),
             "boss_spawned": runtime.boss_spawned, "boss_defeated": runtime.boss_defeated,
             "mission_complete": runtime.mission_complete,
@@ -157,6 +158,15 @@ static func valid(data, stage: String, revision: String) -> bool:
             return false
         for item in entries:
             if typeof(item) != TYPE_DICTIONARY:
+                return false
+    # Optional for backwards compatibility with saves made before static
+    # obstacles gained durability. Restore validates count and per-kind maximum.
+    if w.has("obstacle_hp"):
+        var health = w["obstacle_hp"]
+        if typeof(health) != TYPE_ARRAY or health.size() > 2048:
+            return false
+        for hp in health:
+            if not _int_between(hp, 0, 100000):
                 return false
     var enemy_ids := {}
     for enemy in w["enemies"]:

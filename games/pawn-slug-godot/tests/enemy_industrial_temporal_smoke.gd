@@ -27,8 +27,8 @@ func _expect(condition: bool, message: String) -> void:
 func _run() -> void:
     seed(12345)
     _pressure_intent_regression()
-    # Ground positions before and after the opening safety boundary, plus
-    # actual authored ledges. Each case starts from the original roster.
+    # Ground positions across the opening, plus actual authored ledges.
+    # Each case starts from the original roster and observes the timed truce.
     for target_foot in [
         Vector2(110, 610), Vector2(319, 610), Vector2(330, 610),
         Vector2(450, 610), Vector2(600, 610), Vector2(700, 610),
@@ -97,6 +97,7 @@ func _trace_case(target_foot: Vector2) -> void:
 
     for tick in range(TICKS):
         runtime._hostile_fire_gap_remaining = maxf(0.0, runtime._hostile_fire_gap_remaining - DT)
+        runtime._hostile_grace_remaining = maxf(0.0, runtime._hostile_grace_remaining - DT)
         runtime._enemy_suppression_remaining = maxf(0.0, runtime._enemy_suppression_remaining - DT)
         # Keep a motionless observation target; bullets may be fired and
         # affect squad pressure but do not kill or move the test player.
@@ -148,11 +149,11 @@ func _trace_case(target_foot: Vector2) -> void:
             state["max_x"] = maxf(float(state["max_x"]), x)
             state["intent"] = intent
             state["mode"] = mode
-            if target_foot.x < runtime.OPENING_SAFE_UNTIL_X:
+            if runtime._hostile_grace_remaining > 0.0:
                 _expect(absf(x - float(enemy["spawn_x"])) <= EPSILON and absf(y - runtime._floor_y) <= EPSILON,
-                    id + " must stay physically still before opening safety boundary")
+                    id + " must stay physically still during opening truce")
                 if visual != null:
-                    _expect(action == "idle", id + " must stay on actual idle row before engagement")
+                    _expect(action == "idle", id + " must stay on actual idle row during opening truce")
 
     for id in trace:
         var state: Dictionary = trace[id]

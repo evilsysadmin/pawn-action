@@ -55,6 +55,8 @@ jobs:
           python3 -S scripts/pawn_slug_godot_bundle.py self-test
           python3 -m pip install --disable-pip-version-check --no-deps --only-binary=:all: 'Pillow==13.0.0'
           python3 scripts/art/test_sprite_forge.py
+          python3 scripts/art/validate_pawn_slug_initial_enemy_v4.py
+          python3 scripts/art/test_initial_enemy_alignment.py
           python3 -m unittest discover -s tests -p 'test_pawn_action_crouch_walk_gate.py' -v
           python3 -m unittest discover -s tests -p 'test_pawn_action_asset_inventory.py' -v
           python3 scripts/art/pawn_action_asset_inventory.py
@@ -114,15 +116,23 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/player_runtime_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_traversal_plan_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_industrial_temporal_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_pursuit_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/scenery_cache_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_cover_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_muzzle_alignment_smoke.gd
+          PAWN_SLUG_STAGE=industrial_front_v1 bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/bishop_suppression_origin_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/touch_controls_smoke.gd
           for stage in industrial_front_v1 harbor_raid_v1 alpine_fortress_v1 jungle_relay_v1; do
             PAWN_SLUG_STAGE="$stage" PAWN_ACTION_DEFEAT_FIXTURE="$RUNNER_TEMP/pawn-action-defeat.fixture" bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/mission_snapshot_smoke.gd
+            PAWN_SLUG_STAGE="$stage" bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/destructible_obstacles_smoke.gd
           done
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_atlas_recovery_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_diagonal_stride_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/matthias_crouch_native_review.gd -- --self-test
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_initial_v4_atlas_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/enemy_feedback_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_ambient_smoke.gd
+          bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_cloud_geometry_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/industrial_material_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/explosion_visual_smoke.gd
           bash "$GITHUB_WORKSPACE/scripts/godot_checked.sh" "$godot" --headless --path games/pawn-slug-godot --script res://tests/impact_visual_smoke.gd

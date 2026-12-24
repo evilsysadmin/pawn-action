@@ -22,8 +22,15 @@ class HudPlayer extends CharacterBody2D:
 # Only the art port is stubbed; weapon selection, cadence, ammo and signals
 # below are the real Player implementation.
 class HudWeaponArt extends Node2D:
-    func set_weapon(_id: String) -> void:
+    var selected := ""
+    var fired_with := ""
+    func set_weapon(id: String) -> void:
+        selected = id
+    func set_aim_direction(_direction: Vector2) -> void:
         pass
+    func update_visual(_delta: float, _speed: float, _grounded: bool, _crouching: bool, _landed: bool, _vertical_speed: float, _facing: float, fired_now: bool) -> void:
+        if fired_now:
+            fired_with = selected
 
 class HudStage extends Node2D:
     var _stage_start_x := 0.0
@@ -237,6 +244,7 @@ func _hud_real_last_round() -> void:
         touch._fire = true
         _expect(player._update_fire_input(Vector2.RIGHT), "Real last shot fires: " + id)
         hud._refresh(false)
+        _expect(art.fired_with == id and art.selected == "pistol", "Last round uses original weapon pose before fallback: " + id)
         _expect(player.weapon == "pistol" and player.arsenal[id]["ammo"] == 0, "Real fallback: " + id)
         _expect(hud._ammo.text == "∞" and hud._weapon.text == "PISTOLA", "HUD reflects real fallback: " + id)
         _expect(hud._pickup_panel.visible and hud._pickup_label.text == weapons[id], "Actual last-shot signal drives HUD notice: " + id)
@@ -263,6 +271,11 @@ func _run() -> void:
         for column in range(stages.size()):
             var art := BossArt.new()
             gallery.add_child(art)
+            _expect(art._body.texture != null, "Illustrated boss texture is available")
+            if art._body.texture != null:
+                var footprint := art._body.texture.get_size() * art._body.scale
+                _expect(footprint.is_equal_approx(Vector2(215.04, 140.8)), "Boss artwork keeps its gameplay footprint")
+                _expect((art._body.scale * art._armor_damage.scale).is_equal_approx(Vector2(0.42, 0.55)), "Damage marks retain their attachment scale")
             var x := 160.0 + float(column) * 320.0
             var y := 300.0 + float(row) * 340.0
             var facing := 1.0 if row == 0 else -1.0

@@ -13,6 +13,10 @@ class WeaponArtProbe extends Node2D:
     var selected := ""
     func set_weapon(id: String) -> void:
         selected = id
+    func set_aim_direction(_direction: Vector2) -> void:
+        pass
+    func update_visual(_delta: float, _speed: float, _grounded: bool, _crouching: bool, _landed: bool, _vertical_speed: float, _facing: float, _fired: bool) -> void:
+        pass
 
 # Rendering stub only: the actual Player physics, input edges, collisions and
 # landing signal run without downloading the remote sprite atlases.
@@ -789,6 +793,8 @@ func _run() -> void:
     )
     enemy_probe._enemy_suppression_remaining = 0.0
     enemy_probe._enemy_suppression_origin_x = -INF
+    # These traces start in active combat, after the opening truce.
+    enemy_probe._hostile_grace_remaining = 0.0
 
     enemy_probe.enemies.clear()
     enemy_probe.enemies.append({
@@ -1174,6 +1180,8 @@ func _run() -> void:
     enemy_probe._stage_manifest = {"ladders": [], "pits": []}
     enemy_probe._enemy_suppression_remaining = 0.0
     enemy_probe._enemy_suppression_origin_x = -INF
+    # These traces start in active combat, after the opening truce.
+    enemy_probe._hostile_grace_remaining = 0.0
     enemy_probe.enemies.clear()
     enemy_probe.enemy_visuals.clear()
 

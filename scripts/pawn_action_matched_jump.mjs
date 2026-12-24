@@ -11,6 +11,14 @@ export async function captureMatchedPistolJump(page, directory, { eventKey, sour
       || !['__legacyEvents', '__pawnSlugCaptureEvents'].includes(eventKey)) {
     throw new Error('Unsafe matched jump capture identity');
   }
+  if (source === 'current') {
+    // Real enemies may down the player while the Web runtime initializes.
+    // Jump input only has meaning after a real respawn, never while dead.
+    await page.waitForFunction(key => {
+      const events = window[key] || [];
+      return events.lastIndexOf('player-death') <= events.lastIndexOf('player-respawn');
+    }, eventKey, {timeout: 15_000});
+  }
   const before = await page.evaluate(key => window[key], eventKey);
   if (!Array.isArray(before) || !before.includes('ready') || before.includes('weapon-changed')) {
     throw new Error('Matched jump must begin at the real pistol-ready x=110 start');
@@ -45,6 +53,17 @@ export async function captureMatchedPistolJump(page, directory, { eventKey, sour
     await page.keyboard.up('Space');
   }
   await page.waitForTimeout(1250);
+  if (source === 'current') {
+    // Slow Web renderers can finish the physical jump after the fixed input
+    // window. Keep recording real frames until both physics events arrive;
+    // the independent pixel validator still requires ascent and landing.
+    await page.waitForFunction(({key, airborne, landed}) => {
+      const events = window[key] || [];
+      return events.filter(x => x === 'player-airborne').length > airborne
+        && events.filter(x => x === 'player-landed').length > landed;
+    }, {key: eventKey, airborne: airborneBefore, landed: landedBefore}, {timeout: 4_000})
+      .catch(error => { if (error.name !== 'TimeoutError') throw error; });
+  }
   await screencast.send('Page.stopScreencast').catch(() => {});
   await screencast.detach().catch(() => {});
   for (let i = 0; i < frames.length; i += 1) {

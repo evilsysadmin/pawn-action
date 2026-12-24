@@ -429,7 +429,7 @@ REQUIRED_COMBAT_FAIRNESS = (
     "BOSS_SHELL_WINDUP",
     "checkpoint_changed",
     '_notify_parent("checkpoint")',
-    "Consume the projectile before damage signals can mutate the whole",
+    "Remove first: lethal damage can synchronously clear this array.",
 )
 FORBIDDEN_COMBAT_FAIRNESS = (
     "return 0.11",
@@ -505,7 +505,7 @@ REQUIRED_ENEMIES = (
     "_integrated_muzzle_position",
     "_weapon_root.position = Vector2.ZERO",
     "_weapon_sprite.visible = false",
-    "and not _uses_integrated_body_weapon()",
+    "not _uses_integrated_body_weapon() or (_using_initial_v4 and moving)",
     "_body_texture_failed",
     "_install_fallback_body_texture",
     "fallback art is reserved for a confirmed failure",

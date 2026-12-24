@@ -92,8 +92,14 @@ func _initialize() -> void:
 
         enemy.play_fire()
         await process_frame
+        if _row(body) != ACTION_ROWS["run"] or not enemy._muzzle_flash.visible:
+            _fail(kind + " must keep running and show a muzzle flash while firing on the move")
+            return
+        enemy.sync_state(0.0, 0.0, 1.0, false, 2, 2, 1.0)
+        enemy.play_fire()
+        await process_frame
         if _row(body) != ACTION_ROWS["shoot"]:
-            _fail(kind + " did not switch to shoot row")
+            _fail(kind + " did not switch to shoot row while stationary")
             return
 
         enemy.sync_state(0.0, 0.0, 1.0, false, 1, 2, 1.0)
