@@ -192,24 +192,31 @@ func _apply_idle_pose() -> void:
         return
     _facing_root.position = Vector2.ZERO
     _facing_root.rotation = 0.0
+    var integrated_weapon := _uses_integrated_body_weapon()
     if _weapon_root != null:
-        var pose: Dictionary = WEAPON_POSE.get(weapon, WEAPON_POSE["pistol"])
-        _weapon_root.position = pose["position"]
-        _weapon_root.rotation = float(pose["rotation"])
+        if integrated_weapon:
+            # The muzzle is already in body-local coordinates for integrated
+            # art. A legacy weapon offset would place it above the sprite.
+            _weapon_root.position = Vector2.ZERO
+            _weapon_root.rotation = 0.0
+        else:
+            var pose: Dictionary = WEAPON_POSE.get(weapon, WEAPON_POSE["pistol"])
+            _weapon_root.position = pose["position"]
+            _weapon_root.rotation = float(pose["rotation"])
     if _idle_pose == "sit":
         _facing_root.position.y = 14.0
-        if _weapon_root != null:
+        if _weapon_root != null and not integrated_weapon:
             _weapon_root.position += Vector2(-6.0, 12.0)
             _weapon_root.rotation += 0.58
     elif _idle_pose == "lean":
         _facing_root.rotation = -0.07
         _facing_root.position.y = 5.0
-        if _weapon_root != null:
+        if _weapon_root != null and not integrated_weapon:
             _weapon_root.position += Vector2(-4.0, 8.0)
             _weapon_root.rotation += 0.38
     elif _idle_pose == "rest":
         _facing_root.position.y = 9.0
-        if _weapon_root != null:
+        if _weapon_root != null and not integrated_weapon:
             _weapon_root.position += Vector2(-7.0, 10.0)
             _weapon_root.rotation += 0.48
 
@@ -227,8 +234,12 @@ func play_fire() -> void:
         return
     if _using_initial_v4:
         if _initial_v4_action != "hurt":
-            _start_initial_v4_action("shoot")
-        _fire_flash = 0.0
+            if moving:
+                # Preserve the running stride when firing on the move.
+                _fire_flash = 0.06
+            else:
+                _start_initial_v4_action("shoot")
+                _fire_flash = 0.0
         return
     if _uses_integrated_body_weapon():
         _fire_flash = 0.0
@@ -252,7 +263,7 @@ func _process(delta: float) -> void:
     if _muzzle_flash != null:
         # Cast-v2 already contains the authored weapon and its silhouette.
         # Do not flash at the legacy overlay socket underneath that weapon.
-        _muzzle_flash.visible = _fire_flash > 0.0 and not _uses_integrated_body_weapon()
+        _muzzle_flash.visible = _fire_flash > 0.0 and (not _uses_integrated_body_weapon() or (_using_initial_v4 and moving))
 
     if enemy_type == "bishop":
         queue_redraw()

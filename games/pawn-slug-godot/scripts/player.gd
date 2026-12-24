@@ -327,18 +327,7 @@ func _physics_process(delta: float) -> void:
     )
 
     fire_cooldown = maxf(0.0, fire_cooldown - delta)
-    var fired_now := _update_fire_input(aim_direction)
-    if fired_now:
-        _art.update_visual(
-            0.0,
-            horizontal_speed_ratio,
-            is_on_floor(),
-            _crouching,
-            false,
-            velocity.y,
-            facing,
-            true,
-        )
+    _update_fire_input(aim_direction)
 
     var grenade_pressed := _grenade_pressed()
     if grenade_pressed and not _grenade_was_pressed:
@@ -488,6 +477,21 @@ func _update_fire_input(aim_direction: Vector2) -> bool:
         "spread": float(profile["spread"]),
         "explosive": bool(profile["explosive"]),
     }
+    # Select the actual firing pose before sampling its authored muzzle.
+    # This must happen only after trigger/cooldown/ammo validation, and before
+    # the last round can switch to the next weapon.
+    if _art != null:
+        _art.set_aim_direction(aim_direction)
+        _art.update_visual(
+            0.0,
+            clampf(absf(velocity.x) / MOVE_SPEED, 0.0, 1.0),
+            is_on_floor(),
+            _crouching,
+            false,
+            velocity.y,
+            facing,
+            true,
+        )
     fired.emit(_projectile_origin(), aim_direction, shot)
 
     if ammo > 0:

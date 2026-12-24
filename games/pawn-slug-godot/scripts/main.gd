@@ -1,7 +1,9 @@
 extends Node2D
 
+const PlayerWeaponData := preload("res://scripts/player.gd")
 const EnemyVisual := preload("res://scripts/enemy_visual.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
+const EnemySkill := preload("res://scripts/enemy_skill.gd")
 const BossVisual := preload("res://scripts/boss_visual.gd")
 const ExplosionVisual := preload("res://scripts/explosion_visual.gd")
 const PickupVisual := preload("res://scripts/pickup_visual.gd")
@@ -10,6 +12,7 @@ const CasingVisual := preload("res://scripts/casing_visual.gd")
 const MuzzleVisual := preload("res://scripts/muzzle_visual.gd")
 const ExtractionVisual := preload("res://scripts/extraction_visual.gd")
 const EnvironmentVisual := preload("res://scripts/environment_visual.gd")
+const SceneryCache := preload("res://scripts/scenery_cache.gd")
 const ParallaxLayerVisual := preload("res://scripts/parallax_layer_visual.gd")
 const SetpieceVisual := preload("res://scripts/setpiece_visual.gd")
 const StageGeometryPolicy := preload("res://scripts/stage_geometry_policy.gd")
@@ -24,10 +27,7 @@ const STAGE_CATALOG := ["industrial_front_v1", "harbor_raid_v1", "alpine_fortres
 const VIEW_SIZE := Vector2(1280.0, 720.0)
 const PICKUP_RADIUS_X := 44.0
 const ENEMY_AGGRO_RANGE := 1380.0
-const START_ZONE_END_X := 1150.0
-const START_ZONE_AGGRO_RANGE := 520.0
-const OPENING_SAFE_UNTIL_X := 320.0
-const OPENING_ALERT_REACTION_MIN := 0.45
+const START_HOSTILE_GRACE_SECONDS := 2.0
 const RESPAWN_HOSTILE_GRACE_SECONDS := 1.10
 const ENEMY_DISENGAGE_RANGE := 1850.0
 const GUNFIRE_HEARING_RANGE := 1550.0
@@ -98,10 +98,14 @@ const BISHOP_SUPPRESSION_RANGE := 760.0
 const BISHOP_SUPPRESSION_SHOTS := 3
 const BISHOP_SUPPRESSION_INTERVAL := 0.14
 const BISHOP_SUPPRESSION_LANES := [
-    {"height": 50.0, "speed": 668.0},
-    {"height": 134.0, "speed": 652.0},
-    {"height": 86.0, "speed": 676.0},
+    {"height": 50.0},
+    {"height": 134.0},
+    {"height": 86.0},
 ]
+# Bound projectile travel per collision sample so slower frames do not tunnel
+# through cover or actors, while keeping per-frame work capped.
+const PROJECTILE_MAX_STEP := 16.0
+const MAX_PROJECTILE_STEPS := 64
 const PLAYER_STANDING_HEIGHT := 84.0
 const PLAYER_CROUCH_HEIGHT := 48.0
 const LOW_COVER_MAX_HEIGHT := 64.0
@@ -122,10 +126,10 @@ const ENEMY_TYPES := {
     "shield": {"hp": 168, "speed": 32.0, "width": 72.0, "height": 94.0, "standoff": 255.0},
 }
 const ENEMY_FIRE_PROFILES := {
-    "pistol": {"range": 720.0, "min_range": 0.0, "cooldown_min": 1.55, "cooldown_max": 2.25, "speed": 500.0, "pellets": 1, "spread": 0.085, "explosive": false},
-    "machinegun": {"range": 840.0, "min_range": 0.0, "cooldown_min": 1.35, "cooldown_max": 1.95, "speed": 560.0, "pellets": 1, "spread": 0.105, "explosive": false},
-    "shotgun": {"range": 545.0, "min_range": 0.0, "cooldown_min": 1.85, "cooldown_max": 2.50, "speed": 470.0, "pellets": 5, "spread": 0.20, "explosive": false},
-    "panzerfaust": {"range": 1200.0, "min_range": 290.0, "cooldown_min": 2.50, "cooldown_max": 3.35, "speed": 390.0, "pellets": 1, "spread": 0.035, "explosive": true},
+    "pistol": {"range": 720.0, "min_range": 0.0, "cooldown_min": 1.55, "cooldown_max": 2.25, "speed": PlayerWeaponData.WEAPONS["pistol"]["speed"], "pellets": 1, "spread": 0.085, "explosive": false},
+    "machinegun": {"range": 840.0, "min_range": 0.0, "cooldown_min": 1.35, "cooldown_max": 1.95, "speed": PlayerWeaponData.WEAPONS["machinegun"]["speed"], "pellets": 1, "spread": 0.105, "explosive": false},
+    "shotgun": {"range": 545.0, "min_range": 0.0, "cooldown_min": 1.85, "cooldown_max": 2.50, "speed": PlayerWeaponData.WEAPONS["shotgun"]["speed"], "pellets": 5, "spread": 0.20, "explosive": false},
+    "panzerfaust": {"range": 1200.0, "min_range": 290.0, "cooldown_min": 2.50, "cooldown_max": 3.35, "speed": PlayerWeaponData.WEAPONS["panzerfaust"]["speed"], "pellets": 1, "spread": 0.035, "explosive": true},
 }
 
 var _stage_id := DEFAULT_STAGE_ID
@@ -140,6 +144,9 @@ var _platforms: Array[Rect2] = []
 var _platform_specs: Array[Dictionary] = []
 var _obstacles: Array[Rect2] = []
 var _obstacle_specs: Array[Dictionary] = []
+# Stable records keep authored obstacle identity even as active collision and
+# drawing lists shrink. They are reconstructed from the unchanged manifest.
+var _obstacle_records: Array[Dictionary] = []
 var _dressing_specs: Array[Dictionary] = []
 var _story_prop_specs: Array[Dictionary] = []
 var _enemy_spawns: Array[Dictionary] = []
@@ -184,7 +191,7 @@ var _returning_to_menu := false
 var _camera_kick := Vector2.ZERO
 var _reduced_motion := false
 var _hostile_fire_gap_remaining := 0.0
-var _hostile_grace_remaining := 0.0
+var _hostile_grace_remaining := START_HOSTILE_GRACE_SECONDS
 var _enemy_suppression_remaining := 0.0
 var _enemy_suppression_origin_x := -INF
 
@@ -314,12 +321,17 @@ func _build_stage_geometry() -> void:
     # Walkable catwalks are always one-way. Full solid cover belongs to obstacles.
     for index in range(_platforms.size()):
         _add_stage_body(_platforms[index], "Platform_%02d" % index, true)
+    _obstacle_records.clear()
     for index in range(_obstacles.size()):
-        _add_stage_body(_obstacles[index], "Obstacle_%02d" % index)
+        var rect := _obstacles[index]
+        var spec: Dictionary = _obstacle_specs[index] if index < _obstacle_specs.size() else {}
+        var body := _add_stage_body(rect, "Obstacle_%02d" % index)
+        var maximum := _obstacle_max_hp(String(spec.get("kind", "crate")))
+        _obstacle_records.append({"rect": rect, "spec": spec.duplicate(true), "hp": maximum, "max_hp": maximum, "body": body})
 
-func _add_stage_body(rect: Rect2, body_name: String, one_way := false) -> void:
+func _add_stage_body(rect: Rect2, body_name: String, one_way := false) -> StaticBody2D:
     if rect.size.x <= 0.0 or rect.size.y <= 0.0:
-        return
+        return null
     var body := StaticBody2D.new()
     body.name = body_name
     body.position = rect.get_center()
@@ -333,6 +345,7 @@ func _add_stage_body(rect: Rect2, body_name: String, one_way := false) -> void:
         collision.one_way_collision_margin = PLATFORM_ONE_WAY_MARGIN
     body.add_child(collision)
     _map_geometry_root.add_child(body)
+    return body
 
 func _point_hits_stage_geometry(point: Vector2) -> bool:
     if point.y >= _floor_y:
@@ -1076,6 +1089,104 @@ func _update_convoy_setpiece(setpiece: Dictionary, delta: float) -> void:
         visual.visible = false
         setpiece["_complete"] = true
 
+# Material-based durability keeps every authored piece of cover destructible
+# without changing map manifests or invalidating existing stage revisions.
+func _obstacle_max_hp(kind: String) -> int:
+    match kind:
+        "crate", "barrels": return 66
+        "crate_stack", "cargo_crates", "fallen_log", "barricade": return 110
+        "sandbags", "bollards", "root_mass": return 132
+        "container_stack", "rockfall", "stone_ruin": return 220
+        "bunker_block": return 330
+        _: return 110
+
+func _obstacle_health() -> Array:
+    var result := []
+    for item in _obstacle_records:
+        result.append(int(item["hp"]))
+    return result
+
+func _refresh_active_obstacles(dirty_rect: Rect2 = Rect2()) -> void:
+    _obstacles.clear()
+    _obstacle_specs.clear()
+    var wreckage: Array[Dictionary] = []
+    for item in _obstacle_records:
+        if int(item["hp"]) > 0:
+            _obstacles.append(item["rect"])
+            var spec: Dictionary = item["spec"].duplicate(true)
+            spec["_damage_ratio"] = 1.0 - float(item["hp"]) / maxf(1.0, float(item["max_hp"]))
+            _obstacle_specs.append(spec)
+        else:
+            wreckage.append({"rect": item["rect"], "kind": String(item["spec"].get("kind", "crate"))})
+    if is_instance_valid(environment_visual):
+        environment_visual.update_obstacles(_obstacles, _obstacle_specs, wreckage, dirty_rect)
+
+func _restore_obstacle_health(values: Array) -> void:
+    # Old snapshots have no obstacle health; their authored cover starts whole.
+    for index in range(_obstacle_records.size()):
+        var item := _obstacle_records[index]
+        item["hp"] = int(values[index]) if index < values.size() else int(item["max_hp"])
+        var body := item.get("body") as StaticBody2D
+        if body != null:
+            var collision := body.get_node_or_null("CollisionShape2D") as CollisionShape2D
+            if collision != null:
+                collision.disabled = int(item["hp"]) <= 0
+        _obstacle_records[index] = item
+    _refresh_active_obstacles()
+
+func _damage_obstacle(index: int, damage: int) -> void:
+    if index < 0 or index >= _obstacle_records.size() or damage <= 0:
+        return
+    var item := _obstacle_records[index]
+    if int(item["hp"]) <= 0:
+        return
+    item["hp"] = maxi(0, int(item["hp"]) - damage)
+    if int(item["hp"]) == 0:
+        var body := item.get("body") as StaticBody2D
+        if body != null:
+            var collision := body.get_node_or_null("CollisionShape2D") as CollisionShape2D
+            if collision != null:
+                collision.set_deferred("disabled", true)
+        _obstacle_records[index] = item
+        _refresh_active_obstacles(item["rect"])
+        var rect: Rect2 = item["rect"]
+        var surface := ImpactVisual.obstacle_surface(String(item["spec"].get("kind", "crate")))
+        # A collapse is transient presentation only: restoring a destroyed
+        # obstacle must never replay it or change collision/health.
+        impact_fx.append({"kind": "collapse", "rect": rect, "surface": surface, "seed": float(index % 7), "age": 0.0, "duration": 0.85})
+    else:
+        _obstacle_records[index] = item
+        _refresh_active_obstacles(item["rect"])
+
+func _obstacle_index_at(point: Vector2, player_clearance: bool) -> int:
+    for index in range(_obstacle_records.size()):
+        var item := _obstacle_records[index]
+        var rect: Rect2 = item["rect"]
+        if int(item["hp"]) <= 0 or not rect.has_point(point):
+            continue
+        if player_clearance and _player_projectile_clears_low_cover(point, rect):
+            continue
+        return index
+    return -1
+
+func _damage_obstacle_at(point: Vector2, damage: int, player_clearance: bool) -> bool:
+    var index := _obstacle_index_at(point, player_clearance)
+    if index < 0:
+        return false
+    _damage_obstacle(index, damage)
+    return true
+
+func _damage_obstacles_in_radius(position: Vector2, radius: float, damage: int) -> void:
+    for index in range(_obstacle_records.size()):
+        var item := _obstacle_records[index]
+        if int(item["hp"]) <= 0:
+            continue
+        var rect: Rect2 = item["rect"]
+        var closest := Vector2(clampf(position.x, rect.position.x, rect.end.x), clampf(position.y, rect.position.y, rect.end.y))
+        var distance := position.distance_to(closest)
+        if distance <= radius:
+            _damage_obstacle(index, _explosion_damage(damage, distance, radius))
+
 func _damage_destructible_at(point: Vector2, damage: int) -> bool:
     for index in range(_destructible_setpieces.size()):
         var item := _destructible_setpieces[index]
@@ -1182,6 +1293,7 @@ func _update_artillery_barrage(setpiece: Dictionary, delta: float) -> void:
         var damage := int(setpiece.get("damage", 90))
         _damage_destructibles_in_radius(target, radius, damage)
         _damage_bunkers_in_radius(target, radius, damage)
+        _damage_obstacles_in_radius(target, radius, damage)
         if Vector2(player.global_position).distance_to(target) <= minf(radius, ARTILLERY_PLAYER_DAMAGE_RADIUS):
             player.take_damage(1)
         setpiece["_salvos_left"] = maxi(0, int(setpiece.get("_salvos_left", 0)) - 1)
@@ -1273,6 +1385,10 @@ func _build_environment_visual() -> void:
     environment_visual.z_index = -20
     add_child(environment_visual)
     environment_visual.configure(_world_size, _floor_y, _platforms, _obstacles, String(_stage_manifest.get("theme", "night_front")), _platform_specs, _dressing_specs, _story_prop_specs, _obstacle_specs)
+    var scenery_cache := SceneryCache.new()
+    scenery_cache.name = "SceneryCache"
+    add_child(scenery_cache)
+    scenery_cache.configure(environment_visual)
 
 func _build_enemy_visuals() -> void:
     for enemy in enemies:
@@ -1390,112 +1506,134 @@ func _sync_boss_visual() -> void:
         int(boss["max_hp"]),
     )
 
+func _projectile_steps(velocity: Vector2, delta: float) -> int:
+    return clampi(ceili(velocity.length() * maxf(0.0, delta) / PROJECTILE_MAX_STEP), 1, MAX_PROJECTILE_STEPS)
+
 func _update_projectiles(delta: float) -> void:
     for index in range(projectiles.size() - 1, -1, -1):
         var projectile := projectiles[index]
-        var position: Vector2 = projectile["position"]
         var velocity: Vector2 = projectile["velocity"]
-        position += velocity * delta
-        projectile["position"] = position
-        projectiles[index] = projectile
+        var steps := _projectile_steps(velocity, delta)
+        var movement := velocity * delta / float(steps)
+        var removed := false
+        for _step in range(steps):
+            projectile["position"] = Vector2(projectile["position"]) + movement
+            projectiles[index] = projectile
+            if _resolve_player_projectile(projectile):
+                projectiles.remove_at(index)
+                removed = true
+                break
+        if not removed:
+            projectiles[index] = projectile
 
-        var direct_destructible_damage := 0 if bool(projectile["explosive"]) else int(projectile["damage"])
-        if _damage_destructible_at(position, direct_destructible_damage):
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                )
-            projectiles.remove_at(index)
+func _resolve_player_projectile(projectile: Dictionary) -> bool:
+    var position: Vector2 = projectile["position"]
+    var velocity: Vector2 = projectile["velocity"]
+    var direct_destructible_damage := 0 if bool(projectile["explosive"]) else int(projectile["damage"])
+    if _damage_destructible_at(position, direct_destructible_damage):
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+            )
+        return true
+
+    var direct_bunker_damage := 0 if bool(projectile["explosive"]) else int(projectile["damage"])
+    if _damage_bunker_at(position, direct_bunker_damage):
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+                "concrete",
+            )
+        return true
+
+    var obstacle_index := _obstacle_index_at(position, not bool(projectile["explosive"]))
+    if obstacle_index >= 0:
+        var obstacle_surface := ImpactVisual.obstacle_surface(String(_obstacle_records[obstacle_index]["spec"].get("kind", "crate")))
+        _damage_obstacle(obstacle_index, direct_destructible_damage)
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(position, velocity, String(projectile.get("weapon", "pistol")), false, obstacle_surface)
+        return true
+
+    if _point_hits_player_projectile_geometry(position, bool(projectile["explosive"])):
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+                _impact_surface_at(position, false),
+            )
+        return true
+
+    var hit_target := false
+    for enemy_index in range(enemies.size()):
+        var enemy := enemies[enemy_index]
+        if int(enemy["hp"]) <= 0:
             continue
-
-        var direct_bunker_damage := 0 if bool(projectile["explosive"]) else int(projectile["damage"])
-        if _damage_bunker_at(position, direct_bunker_damage):
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                    "concrete",
-                )
-            projectiles.remove_at(index)
+        if not _enemy_rect(enemy).has_point(position):
             continue
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+                "body",
+            )
+            enemy["hp"] = maxi(0, int(enemy["hp"]) - int(projectile["damage"]))
+            enemies[enemy_index] = enemy
+            if _enemy_is_static_sentry(enemy):
+                _raise_enemy_alarm(enemy_index)
+                enemy = enemies[enemy_index]
+            _sync_enemy_visual(enemy, 0.0)
+        hit_target = true
+        break
 
-        if _point_hits_player_projectile_geometry(position, bool(projectile["explosive"])):
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                    _impact_surface_at(position, false),
-                )
-            projectiles.remove_at(index)
-            continue
+    if not hit_target and boss_spawned and not boss_defeated and _boss_rect().has_point(position):
+        if bool(projectile["explosive"]):
+            _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                false,
+                "metal",
+            )
+            boss["hp"] = maxi(0, int(boss["hp"]) - int(projectile["damage"]))
+            _sync_boss_visual()
+            if int(boss["hp"]) <= 0:
+                _defeat_boss()
+        hit_target = true
 
-        var hit_target := false
-        for enemy_index in range(enemies.size()):
-            var enemy := enemies[enemy_index]
-            if int(enemy["hp"]) <= 0:
-                continue
-            if not _enemy_rect(enemy).has_point(position):
-                continue
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                    "body",
-                )
-                enemy["hp"] = maxi(0, int(enemy["hp"]) - int(projectile["damage"]))
-                enemies[enemy_index] = enemy
-                if _enemy_is_static_sentry(enemy):
-                    _raise_enemy_alarm(enemy_index)
-                    enemy = enemies[enemy_index]
-                _sync_enemy_visual(enemy, 0.0)
-            hit_target = true
-            break
+    if hit_target:
+        return true
 
-        if not hit_target and boss_spawned and not boss_defeated and _boss_rect().has_point(position):
-            if bool(projectile["explosive"]):
-                _explode_player_weapon(position, PANZER_BLAST_RADIUS, int(projectile["damage"]))
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    false,
-                    "metal",
-                )
-                boss["hp"] = maxi(0, int(boss["hp"]) - int(projectile["damage"]))
-                _sync_boss_visual()
-                if int(boss["hp"]) <= 0:
-                    _defeat_boss()
-            hit_target = true
+    if (
+        position.x < -30.0
+        or position.x > _world_size.x + 30.0
+        or position.y < -30.0
+        or position.y > _world_size.y + 30.0
+    ):
+        return true
 
-        if hit_target:
-            projectiles.remove_at(index)
-            continue
-
-        if (
-            position.x < -30.0
-            or position.x > _world_size.x + 30.0
-            or position.y < -30.0
-            or position.y > _world_size.y + 30.0
-        ):
-            projectiles.remove_at(index)
+    return false
 
 func _update_grenades(delta: float) -> void:
     for index in range(thrown_grenades.size() - 1, -1, -1):
@@ -1526,6 +1664,7 @@ func _explode_player_weapon(position: Vector2, radius: float, damage: int) -> vo
     _add_explosion_fx(position, radius)
     _damage_bunkers_in_radius(position, radius, damage)
     _damage_destructibles_in_radius(position, radius, damage)
+    _damage_obstacles_in_radius(position, radius, damage)
     for enemy_index in range(enemies.size()):
         var enemy := enemies[enemy_index]
         if int(enemy["hp"]) <= 0:
@@ -1572,37 +1711,21 @@ func _update_explosion_fx(delta: float) -> void:
         else:
             explosion_fx[index] = effect
 
-func _initial_enemy_reaction(spawn_x: float, index: int) -> float:
-    if spawn_x < 900.0:
-        return 0.75
-    if spawn_x < 1220.0:
-        return 0.55
-    if spawn_x < 1420.0:
-        return 0.42
-    if spawn_x < 1600.0:
-        return 0.32
+func _initial_enemy_reaction(_spawn_x: float, index: int) -> float:
+    # The two-second truce is the only opening protection. Once it ends,
+    # stagger nearby soldiers slightly without a slower positional zone.
     return 0.10 + float(index % 4) * 0.055
 
 
 func _enemy_aggro_range() -> float:
-    # The opening still stages the first squad, but anything visible in front of
-    # Matthias should not read as a cardboard target.
-    if player.global_position.x < START_ZONE_END_X:
-        return START_ZONE_AGGRO_RANGE
     return ENEMY_AGGRO_RANGE
 
 func _alert_enemies(world_x: float, hearing_range: float) -> void:
-    if player.global_position.x < OPENING_SAFE_UNTIL_X:
-        return
-    var effective_hearing := hearing_range
-    if player.global_position.x < START_ZONE_END_X:
-        # Early gunfire should wake the next visible threat, not the whole squad.
-        effective_hearing = minf(effective_hearing, START_ZONE_AGGRO_RANGE)
     for index in range(enemies.size()):
         var enemy := enemies[index]
         if int(enemy["hp"]) <= 0:
             continue
-        if absf(float(enemy["x"]) - world_x) <= effective_hearing:
+        if absf(float(enemy["x"]) - world_x) <= hearing_range:
             enemy["alerted"] = true
             _enemy_remember_target(
                 enemy,
@@ -1610,19 +1733,11 @@ func _alert_enemies(world_x: float, hearing_range: float) -> void:
                 _player_foot_y(),
                 EnemyUtilityAI.HEARD_MEMORY_SECONDS,
             )
-            if player.global_position.x < START_ZONE_END_X:
-                enemy["reaction"] = maxf(
-                    float(enemy.get("reaction", 0.0)),
-                    OPENING_ALERT_REACTION_MIN,
-                )
-            else:
-                enemy["reaction"] = minf(float(enemy.get("reaction", 0.0)), 0.12)
+            enemy["reaction"] = minf(float(enemy.get("reaction", 0.0)), 0.12)
             enemies[index] = enemy
 
 func _enemy_engaged(enemy: Dictionary, abs_distance: float) -> bool:
-    if player.dead or player.is_game_over:
-        return false
-    if player.global_position.x < OPENING_SAFE_UNTIL_X:
+    if player.dead or player.is_game_over or _hostile_grace_remaining > 0.0:
         return false
     if abs_distance <= _enemy_aggro_range() and not bool(enemy.get("alerted", false)):
         enemy["alerted"] = true
@@ -1710,6 +1825,78 @@ func _enemy_remember_player(enemy: Dictionary, memory_seconds: float) -> void:
         memory_seconds,
     )
 
+func _enemy_skill_rank(enemy: Dictionary) -> int:
+    return EnemySkill.rank_index(enemy, _stage_start_x, _extraction_x)
+
+# Return a reachable point on the far side of nearby intact cover. Obstacles
+# and destructible setpieces share the same live geometry and disappear from
+# this search as soon as they break.
+func _enemy_cover_destination(enemy: Dictionary, stats: Dictionary, target_x: float, target_foot_y: float, required_goal_x: float = INF) -> Dictionary:
+    var current_x := float(enemy.get("x", 0.0))
+    var foot_y := float(enemy.get("y", _floor_y))
+    var half_width := float(stats.get("width", 48.0)) * 0.5
+    var body_height := float(stats.get("height", 76.0))
+    var surfaces: Array[Rect2] = []
+    surfaces.append_array(_obstacles)
+    surfaces.append_array(_destructible_geometry_rects())
+    var best := {}
+    var best_distance := INF
+    for rect in surfaces:
+        if absf(rect.end.y - foot_y) > 24.0 or rect.size.y < body_height * 0.40:
+            continue
+        var goal_x := 0.0
+        if target_x < rect.position.x and current_x >= rect.end.x:
+            goal_x = rect.end.x + half_width + 8.0
+        elif target_x > rect.end.x and current_x <= rect.position.x:
+            goal_x = rect.position.x - half_width - 8.0
+        else:
+            continue
+        if not is_inf(required_goal_x) and absf(goal_x - required_goal_x) > 1.0:
+            continue
+        var distance := absf(goal_x - current_x)
+        if distance > 240.0 or distance >= best_distance or goal_x < half_width or goal_x > _world_size.x - half_width:
+            continue
+        if not _enemy_has_support(goal_x, foot_y):
+            continue
+        # Do not plan across another piece of cover or over a pit.
+        var path_left := minf(current_x, goal_x) - half_width
+        var path_right := maxf(current_x, goal_x) + half_width
+        var blocked := false
+        for other in surfaces:
+            if other == rect:
+                continue
+            if other.end.x > path_left and other.position.x < path_right and other.position.y < foot_y and other.end.y > foot_y - body_height:
+                blocked = true
+                break
+        if blocked:
+            continue
+        for pit in _stage_manifest.get("pits", []):
+            if typeof(pit) != TYPE_DICTIONARY:
+                continue
+            var pit_left := float(pit.get("x", -1.0))
+            var pit_right := pit_left + float(pit.get("w", 0.0))
+            if pit_right > path_left and pit_left < path_right:
+                blocked = true
+                break
+        if blocked:
+            continue
+        var origin := Vector2(goal_x, foot_y - body_height * 0.58)
+        var target := Vector2(target_x, target_foot_y - PLAYER_STANDING_HEIGHT * 0.5 - 18.0)
+        var line_dx := target.x - origin.x
+        if absf(line_dx) < 0.001:
+            continue
+        var line_t := clampf((rect.get_center().x - origin.x) / line_dx, 0.0, 1.0)
+        var line_y := lerpf(origin.y, target.y, line_t)
+        if line_y < rect.position.y - 3.0 or line_y > rect.end.y + 3.0:
+            continue
+        best = {"x": goal_x}
+        best_distance = distance
+    return best
+
+func _enemy_cover_goal_valid(enemy: Dictionary, stats: Dictionary, goal_x: float, target_x: float, target_foot_y: float) -> bool:
+    var candidate := _enemy_cover_destination(enemy, stats, target_x, target_foot_y, goal_x)
+    return not candidate.is_empty()
+
 func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float, delta: float) -> void:
     var visible := _enemy_has_line_of_sight(enemy, stats)
     var memory_remaining := maxf(0.0, float(enemy.get("ai_memory_remaining", 0.0)) - delta)
@@ -1717,9 +1904,11 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
     enemy["ai_visible"] = visible
 
     if visible:
-        _enemy_remember_player(enemy, EnemyUtilityAI.MEMORY_SECONDS)
+        _enemy_remember_player(enemy, EnemySkill.memory_seconds(_enemy_skill_rank(enemy), EnemyUtilityAI.MEMORY_SECONDS))
         memory_remaining = float(enemy["ai_memory_remaining"])
 
+    var previous_intent := String(enemy.get("ai_intent", ""))
+    var previous_cover_x := float(enemy.get("ai_target_x", enemy.get("x", 0.0)))
     var target_known := visible or memory_remaining > 0.0
     var target_x := float(enemy.get("ai_last_target_x", enemy.get("x", 0.0)))
     var target_foot_y := float(enemy.get("ai_last_target_foot_y", enemy.get("y", _floor_y)))
@@ -1737,11 +1926,35 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
     enemy["ai_grenade_evade"] = grenade_evade
     var urgent_evade := not is_zero_approx(grenade_evade)
 
+    if previous_intent == EnemyUtilityAI.INTENT_COVER and commit_remaining > 0.0 and not urgent_evade:
+        if _enemy_cover_goal_valid(enemy, stats, previous_cover_x, target_x, target_foot_y):
+            enemy["ai_target_x"] = previous_cover_x
+            enemy["ai_target_foot_y"] = float(enemy.get("y", _floor_y))
+            return
+        # The cover may have been destroyed or the player may have flanked it.
+        decision_timer = 0.0
+        commit_remaining = 0.0
+        enemy["ai_decision_timer"] = 0.0
+        enemy["ai_commit_remaining"] = 0.0
     if (
-        String(enemy.get("ai_intent", "")) != ""
+        previous_intent != ""
         and not EnemyUtilityAI.should_replan(decision_timer, commit_remaining, target_known, urgent_evade)
     ):
         return
+
+    if target_known and not urgent_evade and previous_intent != EnemyUtilityAI.INTENT_COVER and bool(enemy.get("on_ground", true)) and String(enemy.get("traversal_mode", "ground")) == "ground" and absf(target_x - current_x) <= 620.0 and absf(target_x - current_x) >= 140.0:
+        var cover := _enemy_cover_destination(enemy, stats, target_x, target_foot_y)
+        if not cover.is_empty() and EnemyUtilityAI.should_take_cover(randf(), _enemy_skill_rank(enemy)):
+            var goal_x := float(cover["x"])
+            var travel_time := absf(goal_x - current_x) / maxf(1.0, float(stats["speed"]) * SOLDIER_ADVANCE_MULTIPLIER)
+            var cover_time := clampf(travel_time + 0.90, 1.10, 3.50)
+            enemy["ai_intent"] = EnemyUtilityAI.INTENT_COVER
+            enemy["ai_target_x"] = goal_x
+            enemy["ai_target_foot_y"] = float(enemy.get("y", _floor_y))
+            enemy["ai_decision_timer"] = EnemyUtilityAI.DECISION_INTERVAL
+            enemy["ai_commit_remaining"] = cover_time
+            enemy["ai_memory_remaining"] = maxf(memory_remaining, cover_time + EnemyUtilityAI.MEMORY_SECONDS)
+            return
 
     var blocker_ahead := false
     var pit_ahead := false
@@ -1779,6 +1992,9 @@ func _update_enemy_ai_plan(enemy: Dictionary, stats: Dictionary, standoff: float
         String(enemy["ai_intent"]),
         enemy_role,
     )
+    if previous_intent == EnemyUtilityAI.INTENT_COVER:
+        # After using cover, commit to the next action before seeking it again.
+        enemy["ai_commit_remaining"] = maxf(float(enemy["ai_commit_remaining"]), 0.75)
 
 func _enemy_under_local_suppression(enemy: Dictionary) -> bool:
     if _enemy_suppression_remaining <= 0.0:
@@ -1907,15 +2123,14 @@ func _update_enemies(delta: float) -> void:
         if (
             can_act
             and float(enemy["cooldown"]) <= 0.0
-            and String(enemy.get("traversal_mode", "ground")) != "ladder"
+            and _hostile_fire_gap_remaining <= 0.0
             and bool(enemy.get("ai_visible", true))
-            and (
-                not _enemy_is_traversal_mobile(type)
-                or String(enemy.get("ai_intent", EnemyUtilityAI.INTENT_SHOOT)) == EnemyUtilityAI.INTENT_SHOOT
-            )
+            and abs_distance <= float(ENEMY_FIRE_PROFILES[String(enemy["weapon"])]["range"]) + float(stats["width"])
         ):
-            _try_enemy_fire(enemy)
-            enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
+            # Movement and aiming are independent: a visible target in range
+            # may be fired on while the soldier advances or traverses terrain.
+            if _try_enemy_fire(enemy):
+                enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
         enemies[index] = enemy
 
 func _enemy_is_traversal_mobile(type: String) -> bool:
@@ -1935,6 +2150,10 @@ func _enemy_pressure_shooter_count(exclude_id: String = "") -> int:
         if not bool(candidate.get("ai_visible", false)):
             continue
         if String(candidate.get("ai_intent", "")) != EnemyUtilityAI.INTENT_SHOOT:
+            continue
+        # A soldier cooling down must not reserve a firing slot indefinitely.
+        # Other visible soldiers can use the gap between its bursts.
+        if float(candidate.get("cooldown", 0.0)) > HOSTILE_FIRE_GAP:
             continue
         if not _world_x_is_combat_visible(float(candidate.get("x", 0.0))):
             continue
@@ -1988,6 +2207,11 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
             EnemyUtilityAI.INTENT_TRAVERSE:
                 move_direction = toward_target
                 speed_scale = 1.10
+            EnemyUtilityAI.INTENT_COVER:
+                if target_abs_distance <= 8.0:
+                    return 0.0
+                move_direction = signf(target_distance_x)
+                speed_scale = SOLDIER_ADVANCE_MULTIPLIER
             EnemyUtilityAI.INTENT_ADVANCE:
                 if target_abs_distance <= standoff:
                     return 0.0
@@ -2050,16 +2274,19 @@ func _update_soldier_movement(enemy: Dictionary, stats: Dictionary, standoff: fl
         var next_x := float(enemy["x"]) + move_direction * speed * speed_scale * delta
         if not _enemy_has_support(next_x, float(enemy.get("y", _floor_y))):
             return 0.0
+    elif intent == EnemyUtilityAI.INTENT_COVER:
+        # The selected point is on this side of the obstacle; do not jump over
+        # it merely because the normal long look-ahead sees the cover itself.
+        var next_x := move_toward(float(enemy["x"]), target_x, speed * speed_scale * delta)
+        if not _enemy_has_support(next_x, float(enemy.get("y", _floor_y))):
+            return 0.0
     elif _enemy_try_auto_jump(enemy, move_direction):
         speed_scale = maxf(speed_scale, float(enemy.get("air_speed_scale", 1.0)))
 
     var previous_x := float(enemy["x"])
     var movement_bounds := _enemy_horizontal_bounds(enemy, SOLDIER_ROAM_LIMIT)
-    enemy["x"] = clampf(
-        previous_x + move_direction * speed * speed_scale * delta,
-        movement_bounds.x,
-        movement_bounds.y,
-    )
+    var desired_x := move_toward(previous_x, target_x, speed * speed_scale * delta) if intent == EnemyUtilityAI.INTENT_COVER else previous_x + move_direction * speed * speed_scale * delta
+    enemy["x"] = clampf(desired_x, movement_bounds.x, movement_bounds.y)
     if is_equal_approx(previous_x, float(enemy["x"])):
         return 0.0
     return speed_scale
@@ -2154,7 +2381,14 @@ func _enemy_route_ladder_toward(enemy: Dictionary, target_foot_y: float) -> Dict
         var exit_gap := absf(target_y - target_foot_y)
         if exit_gap >= current_gap - 8.0:
             continue
-        var score := x_distance + exit_gap * 0.35
+        # Rank scores only ladders which already passed the progress gate.
+        # Use the last known target, not hidden live player position.
+        var target_x := float(enemy.get("ai_target_x", current_x))
+        var exit_x := ladder_x
+        if going_up:
+            exit_x += signf(float(ladder.get("exit_dir", 1.0))) * ENEMY_TRAVERSAL_LADDER_EXIT_NUDGE
+        var score := EnemySkill.ladder_cost(_enemy_skill_rank(enemy), x_distance,
+            exit_gap, absf(exit_x - target_x))
         if score >= best_score:
             continue
         best_score = score
@@ -2442,9 +2676,9 @@ func _update_bishop(enemy: Dictionary, delta: float, distance: float, distance_x
         var regular_fire_clear := not suppression_charging and float(enemy["shell_cooldown"]) > BISHOP_SHELL_TELEGRAPH
         if regular_fire_clear:
             enemy["cooldown"] = maxf(0.0, float(enemy["cooldown"]) - delta)
-            if float(enemy["cooldown"]) <= 0.0:
-                _try_enemy_fire(enemy)
-                enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
+            if float(enemy["cooldown"]) <= 0.0 and _hostile_fire_gap_remaining <= 0.0:
+                if _try_enemy_fire(enemy):
+                    enemy["cooldown"] = _enemy_fire_cooldown(String(enemy["weapon"]))
 
         if shell_clear_for_suppression and distance < BISHOP_SUPPRESSION_RANGE and float(enemy["suppression_cooldown"]) <= 0.0:
             enemy["suppression_shots"] = BISHOP_SUPPRESSION_SHOTS
@@ -2501,14 +2735,19 @@ func _fire_bishop_shell(enemy: Dictionary) -> void:
 
 func _fire_bishop_suppression(enemy: Dictionary, shot_index: int) -> void:
     var lane: Dictionary = BISHOP_SUPPRESSION_LANES[shot_index % BISHOP_SUPPRESSION_LANES.size()]
-    var direction := 1.0 if player.global_position.x > float(enemy["x"]) else -1.0
-    var origin := Vector2(float(enemy["x"]) + direction * 48.0, _floor_y - float(lane["height"]))
+    # Each lane is a destination, not a second invisible firing position.
+    # The tracer and projectile must always originate at the visible muzzle.
+    var origin := _enemy_fire_origin(enemy)
+    var target := Vector2(player.global_position.x, _floor_y - float(lane["height"]))
+    var aim := (target - origin).normalized()
+    if aim.is_zero_approx():
+        aim = Vector2.RIGHT if player.global_position.x > float(enemy["x"]) else Vector2.LEFT
     if not _can_spawn_hostile_shot(origin, "machinegun", 1):
         return
     enemy_projectiles.append({
         "position": origin,
         "visual_origin": origin,
-        "velocity": Vector2(direction * float(lane["speed"]), 0.0),
+        "velocity": aim * float(ENEMY_FIRE_PROFILES["machinegun"]["speed"]),
         "weapon": "machinegun",
         "explosive": false,
     })
@@ -2567,24 +2806,30 @@ func _update_boss(delta: float) -> void:
         if boss_visual != null:
             boss_visual.set_shell_telegraph(0.01)
 
-func _try_enemy_fire(enemy: Dictionary) -> void:
+func _try_enemy_fire(enemy: Dictionary) -> bool:
     var weapon := String(enemy["weapon"])
     var profile: Dictionary = ENEMY_FIRE_PROFILES[weapon]
     var origin: Vector2 = _enemy_fire_origin(enemy)
-    var target: Vector2 = Vector2(player.global_position) + Vector2(0.0, -18.0)
+    var hitbox: Rect2 = player.combat_hitbox_rect() if player.has_method("combat_hitbox_rect") else Rect2(Vector2(player.global_position) - Vector2(24.0, 42.0), Vector2(48.0, 84.0))
+    # Aim at the closest point of the body vertically: co-level soldiers
+    # fire along their horizontal weapon instead of aiming above the player.
+    var target := Vector2(player.global_position.x, clampf(origin.y, hitbox.position.y + 4.0, hitbox.end.y - 4.0))
+    var level_shot := is_equal_approx(target.y, origin.y)
     if _platform_blocks_line(origin, target):
-        return
+        return false
     var target_delta: Vector2 = target - origin
     var distance: float = target_delta.length()
     var pellets := maxi(1, int(profile["pellets"]))
     if distance > float(profile["range"]) or distance < float(profile["min_range"]):
-        return
+        return false
     if not _can_spawn_hostile_shot(origin, weapon, pellets):
-        return
+        return false
     var base_direction: Vector2 = target_delta.normalized()
     var spread := float(profile["spread"])
+    if level_shot and weapon != "shotgun":
+        spread = 0.0
     var miss_bias := 0.0
-    if not bool(profile["explosive"]) and randf() < ENEMY_INTENTIONAL_MISS_CHANCE:
+    if not level_shot and not bool(profile["explosive"]) and randf() < ENEMY_INTENTIONAL_MISS_CHANCE:
         var miss_sign := -1.0 if randf() < 0.5 else 1.0
         miss_bias = miss_sign * randf_range(ENEMY_MISS_ANGLE_MIN, ENEMY_MISS_ANGLE_MAX)
     for _pellet in range(pellets):
@@ -2605,6 +2850,7 @@ func _try_enemy_fire(enemy: Dictionary) -> void:
     var visual = enemy_visuals.get(String(enemy["id"]))
     if visual != null:
         visual.play_fire()
+    return true
 
 func _fire_boss(explosive: bool) -> bool:
     if boss_visual == null or player.dead or player.is_game_over:
@@ -2641,8 +2887,6 @@ func _hostile_explosive_count() -> int:
     return count
 
 func _can_spawn_hostile_shot(origin: Vector2, weapon: String, projectile_count: int) -> bool:
-    if player.global_position.x < OPENING_SAFE_UNTIL_X:
-        return false
     if _hostile_grace_remaining > 0.0:
         return false
     if not _world_x_is_combat_visible(origin.x):
@@ -2665,54 +2909,63 @@ func _update_enemy_projectiles(delta: float) -> void:
     var player_hitbox: Rect2 = player.combat_hitbox_rect()
     for index in range(enemy_projectiles.size() - 1, -1, -1):
         var projectile := enemy_projectiles[index]
-        var position: Vector2 = projectile["position"]
         var velocity: Vector2 = projectile["velocity"]
-        position += velocity * delta
-        projectile["position"] = position
-        enemy_projectiles[index] = projectile
+        var steps := _projectile_steps(velocity, delta)
+        var movement := velocity * delta / float(steps)
+        for _step in range(steps):
+            projectile["position"] = Vector2(projectile["position"]) + movement
+            enemy_projectiles[index] = projectile
+            var result := _resolve_enemy_projectile(projectile, player_hitbox)
+            if result != 0:
+                # Remove first: lethal damage can synchronously clear this array.
+                enemy_projectiles.remove_at(index)
+                if result == 2:
+                    player.take_damage(1)
+                    if player.dead or player.is_game_over:
+                        return
+                break
 
-        if _point_hits_stage_geometry(position):
-            if bool(projectile["explosive"]):
-                _add_explosion_fx(position, PANZER_BLAST_RADIUS)
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    true,
-                    _impact_surface_at(position, true),
-                )
-            enemy_projectiles.remove_at(index)
-            continue
+# 0 = still flying, 1 = scenery/outside, 2 = player hit.
+func _resolve_enemy_projectile(projectile: Dictionary, player_hitbox: Rect2) -> int:
+    var position: Vector2 = projectile["position"]
+    var velocity: Vector2 = projectile["velocity"]
+    if _point_hits_stage_geometry(position):
+        var weapon := String(projectile.get("weapon", "pistol"))
+        var impact_surface := _impact_surface_at(position, true)
+        var damage := int(PlayerWeaponData.WEAPONS.get(weapon, PlayerWeaponData.WEAPONS["pistol"])["damage"])
+        if bool(projectile["explosive"]):
+            _add_explosion_fx(position, PANZER_BLAST_RADIUS)
+            _damage_obstacles_in_radius(position, PANZER_BLAST_RADIUS, damage)
+            _damage_destructibles_in_radius(position, PANZER_BLAST_RADIUS, damage)
+        else:
+            _damage_obstacle_at(position, damage, false)
+            _damage_destructible_at(position, damage)
+            _add_impact_fx(position, velocity, weapon, true, impact_surface)
+        return 1
 
-        if not player.dead and player_hitbox.has_point(position):
-            if bool(projectile["explosive"]):
-                _add_explosion_fx(position, PANZER_BLAST_RADIUS)
-            else:
-                _add_impact_fx(
-                    position,
-                    velocity,
-                    String(projectile.get("weapon", "pistol")),
-                    true,
-                    "body",
-                )
+    if not player.dead and player_hitbox.has_point(position):
+        if bool(projectile["explosive"]):
+            _add_explosion_fx(position, PANZER_BLAST_RADIUS)
+        else:
+            _add_impact_fx(
+                position,
+                velocity,
+                String(projectile.get("weapon", "pistol")),
+                true,
+                "body",
+            )
 
-            # Consume the projectile before damage signals can mutate the whole
-            # hostile-projectile array. A lethal hit emits player_died
-            # synchronously and that handler clears enemy_projectiles.
-            enemy_projectiles.remove_at(index)
-            player.take_damage(1)
-            if player.dead or player.is_game_over:
-                return
-            continue
+        return 2
 
-        if (
-            position.x < -30.0
-            or position.x > _world_size.x + 30.0
-            or position.y < -30.0
-            or position.y > _world_size.y + 30.0
-        ):
-            enemy_projectiles.remove_at(index)
+    if (
+        position.x < -30.0
+        or position.x > _world_size.x + 30.0
+        or position.y < -30.0
+        or position.y > _world_size.y + 30.0
+    ):
+        return 1
+
+    return 0
 
 func _pickup_quantity(kind: String) -> int:
     match kind:
