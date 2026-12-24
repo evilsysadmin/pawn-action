@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { readFile, mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import {runInNewContext} from 'node:vm';
 
 const requireFromE2e = createRequire(new URL('../e2e/package.json', import.meta.url));
 const { chromium } = requireFromE2e('playwright');
@@ -150,6 +151,78 @@ try {
   await check;
   assert.equal(await updatePage.locator('#release-notice').isHidden(), true);
   await updates.close();
+
+  // Test time-dependent presence logic in a separate VM, not by replacing
+  // Chromium Performance (which Playwright uses for its own deadlines).
+  const presenceCode=template.slice(template.indexOf('      // Staging-only, coarse game presence'),
+    template.indexOf('      document.getElementById("release-update")'));
+  const canonical='https://staging.pawnaction.shadowops.dpdns.org';
+  function presenceFixture(origin,release=first) {
+    const calls=[]; let now=0,hidden=false,blocked=false,pulse;
+    const context={window:{location:{origin},__pawnSlugPortraitBlocked:()=>blocked,
+      setInterval:(fn,delay)=>{assert.equal(delay,30000);pulse=fn;},addEventListener(){}},
+      document:{get hidden(){return hidden;},addEventListener(){}},bootFailed:false,
+      releasePattern:/^[a-f0-9]{16}$/,loadedRelease:release,performance:{now:()=>now},queueMicrotask,AbortSignal,
+      fetch:async(url,init)=>{calls.push([url,init]);return {status:401,ok:false};}};
+    runInNewContext(presenceCode+'\nthis.phase=setPresencePhase;',context);
+    return {calls,phase:context.phase,advance:n=>{now+=n;},hidden:v=>{hidden=v;},
+      blocked:v=>{blocked=v;},pulse:async()=>pulse?.()};
+  }
+  const drain=()=>new Promise(setImmediate);
+  const fixture=presenceFixture(canonical);
+  assert.deepEqual(fixture.calls,[]);
+  fixture.phase('lobby');await drain();
+  assert.equal(fixture.calls.length,1);
+  assert.deepEqual(JSON.parse(fixture.calls[0][1].body),{phase:'lobby'});
+  fixture.phase('playing');await drain();assert.equal(fixture.calls.length,1);
+  fixture.advance(31000);await fixture.pulse();
+  assert.deepEqual(JSON.parse(fixture.calls[1][1].body),{phase:'playing'});
+  fixture.hidden(true);fixture.advance(61000);await fixture.pulse();assert.equal(fixture.calls.length,2);
+  fixture.hidden(false);fixture.blocked(true);await fixture.pulse();assert.equal(fixture.calls.length,2);
+  fixture.blocked(false);fixture.phase('results');await drain();
+  assert.deepEqual(JSON.parse(fixture.calls[2][1].body),{phase:'results'});
+  fixture.advance(31000);fixture.phase('playing');fixture.phase('');await drain();assert.equal(fixture.calls.length,3);
+  for(const other of [presenceFixture('https://pawn-action-staging.pages.dev'),presenceFixture('https://pawnaction.shadowops.dpdns.org'),presenceFixture(canonical,'invalid')]){
+    other.phase('lobby');await drain();assert.equal(other.calls.length,0);
+  }
+  // Real browser integration, actual navigation-derived release and initial
+  // Godot bridge event. No mocked performance or artificial visibility.
+  const presence = await browser.newContext({viewport:{width:1280,height:720}});
+  const presencePage = await presence.newPage();const phases=[];
+  let presenceNavigations=0, authRefreshes=0;
+  await presencePage.addInitScript(()=>{window.Engine=class{startGame(){return Promise.resolve()}}});
+  await presencePage.route('**/*',route=>{
+    const req=route.request();
+    if(req.url()===canonical+'/api/pawn-action/presence'){
+      assert.equal(req.method(),'POST');
+      const body=req.postDataJSON();assert.deepEqual(Object.keys(body),['phase']);phases.push(body.phase);
+      return route.fulfill({status:401});
+    }
+    if(req.url().includes('session-refresh')){authRefreshes++;return route.abort();}
+    if(req.url()===canonical+'/'){
+      if(req.method()==='HEAD')return route.fulfill({status:200,headers:{'X-Pawn-Action-Release':first}});
+      presenceNavigations++;
+      return route.fulfill({status:200,contentType:'text/html',body:html,
+        headers:{'Server-Timing':'pawn-release;desc="'+first+'"','Timing-Allow-Origin':canonical}});
+    }
+    return route.abort();
+  });
+  await presencePage.goto(canonical+'/',{timeout:10000});
+  await presencePage.bringToFront();
+  await presencePage.waitForFunction(()=>window.pawnActionBridge,null,{timeout:10000});
+  assert.equal(await presencePage.evaluate(()=>performance.getEntriesByType('navigation')[0]
+    ?.serverTiming?.find(metric=>metric.name==='pawn-release')?.description),first,
+    'fixture must preserve actual navigation release evidence');
+  assert.equal(await presencePage.evaluate(()=>document.hidden),false);
+  assert.deepEqual(phases,[]);
+  await Promise.all([
+    presencePage.waitForResponse(response=>response.url().endsWith('/api/pawn-action/presence'),{timeout:10000}),
+    presencePage.evaluate(()=>window.pawnActionBridge.notifyParent('menu-ready')),
+  ]);
+  assert.deepEqual(phases,['lobby']);
+  assert.equal(presenceNavigations,1);
+  assert.equal(authRefreshes,0,'telemetry rejection must not renew authentication');
+  await presence.close();
 
   console.log('OK Pawn Action Web boot failure UI: desktop, landscape, keyboard retry, successful startup');
 } finally {

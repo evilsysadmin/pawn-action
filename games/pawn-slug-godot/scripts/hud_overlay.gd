@@ -75,10 +75,10 @@ func _panel(node_name: String, dimensions: Vector2) -> Panel:
     panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
     panel.size = dimensions
     var style := StyleBoxFlat.new()
-    style.bg_color = Color(0.055, 0.075, 0.08, 0.92)
-    style.border_color = Color(0.50, 0.53, 0.50, 0.42)
+    style.bg_color = Color(0.035, 0.052, 0.057, 0.96)
+    style.border_color = Color(0.49, 0.46, 0.37, 0.65)
     style.set_border_width_all(1)
-    style.set_corner_radius_all(7)
+    style.set_corner_radius_all(4)
     style.shadow_color = Color(0, 0, 0, 0.32)
     style.shadow_size = 3
     panel.add_theme_stylebox_override("panel", style)
@@ -136,12 +136,22 @@ func _flash_damage() -> void:
 
 func _build_status() -> void:
     _status = _panel("CombatStatus", STATUS_SIZE)
-    _accent = _rect(_status, "Accent", Rect2(1, 10, 3, 80), GOLD)
+    # Layered plate, recessed instruments and subdued brass details keep the
+    # information legible against both bright fire and dark silhouettes.
+    _rect(_status, "HeaderPlate", Rect2(5, 5, 294, 37), Color(0.12, 0.15, 0.15, 0.58))
+    _rect(_status, "LowerPlate", Rect2(5, 50, 294, 44), Color(0.075, 0.095, 0.095, 0.72))
+    _rect(_status, "WeaponWell", Rect2(157, 53, 138, 37), Color(0.025, 0.04, 0.043, 0.75))
+    _rect(_status, "TopRim", Rect2(8, 3, 288, 1), Color(0.74, 0.63, 0.43, 0.42))
+    _rect(_status, "BottomRim", Rect2(8, 96, 288, 1), Color(0.35, 0.35, 0.30, 0.60))
+    _accent = _rect(_status, "Accent", Rect2(1, 9, 3, 82), GOLD)
+    for pos in [Vector2(7, 7), Vector2(295, 7), Vector2(7, 91), Vector2(295, 91)]:
+        _rect(_status, "Rivet", Rect2(pos, Vector2(2, 2)), Color(0.68, 0.60, 0.43, 0.65))
     _glyph(_status, "PawnInsignia", Vector2(14, 8), '<circle cx="12" cy="5.5" r="3.5"/><path d="M9 10h6l2 7h3v3H4v-3h3z"/>', GOLD)
     _label(_status, "Callsign", "MATTHIAS", Rect2(36, 7, 126, 20), 16, GOLD)
     _label(_status, "HealthCaption", "SALUD", Rect2(165, 8, 56, 18), 11, MUTED)
     _health_value = _label(_status, "HealthValue", "", Rect2(224, 6, 65, 20), 15, INK, HORIZONTAL_ALIGNMENT_RIGHT)
     for i in range(HEALTH_PIPS):
+        _rect(_status, "HealthSocket%d" % i, Rect2(13 + i * 93, 29, 91, 10), Color(0.02, 0.03, 0.032, 0.9))
         _health_segments.append(_rect(_status, "HealthPip%d" % i, Rect2(14 + i * 93, 30, 89, 8), TRACK))
     _rect(_status, "Divider", Rect2(14, 47, 276, 1), Color(0.64, 0.69, 0.68, 0.20))
     _label(_status, "LivesCaption", "VIDAS", Rect2(14, 53, 54, 15), 11, MUTED)
@@ -239,19 +249,9 @@ func _layout() -> void:
     )
     _pickup_panel.scale = Vector2.ONE * hud_scale
     var pickup_y := _status.position.y + STATUS_SIZE.y * hud_scale + 6.0
-    if not fits:
+    if not fits and _objective_panel.visible:
         pickup_y = _objective_panel.position.y + OBJECTIVE_SIZE.y * hud_scale + 6.0
     _pickup_panel.position = Vector2(MARGIN, pickup_y)
-
-# The loaded stage, not the first map's coordinates, owns the route.
-# Floor intermediate percentages so 100% is never displayed before extraction.
-func _stage_progress_percent(world_x: float) -> int:
-    var start := float(_root.get("_stage_start_x"))
-    var extraction := float(_root.get("_extraction_x"))
-    if extraction <= start:
-        return 0
-    var ratio := clampf((world_x - start) / (extraction - start), 0.0, 1.0)
-    return floori(ratio * 100.0)
 
 func _refresh(force: bool) -> void:
     if _player == null or not is_instance_valid(_player):
@@ -262,7 +262,6 @@ func _refresh(force: bool) -> void:
     var grenades := int(_player.get("grenades"))
     var weapon := String(_player.get("weapon"))
     var ammo := int(_player.call("current_ammo")) if _player.has_method("current_ammo") else -1
-    var percent := _stage_progress_percent(_player.global_position.x)
     var boss_spawned := bool(_root.get("boss_spawned"))
     var boss_defeated := bool(_root.get("boss_defeated"))
     var mission_complete := bool(_root.get("mission_complete"))
@@ -273,7 +272,7 @@ func _refresh(force: bool) -> void:
         boss_hp = int(boss_data.get("hp", -1))
         boss_max_hp = int(boss_data.get("max_hp", -1))
 
-    var signature := str([hp, lives, grenades, weapon, ammo, percent,
+    var signature := str([hp, lives, grenades, weapon, ammo,
         boss_spawned, boss_defeated, mission_complete, boss_hp, boss_max_hp])
     if not force and signature == _last_signature:
         return
@@ -298,8 +297,12 @@ func _refresh(force: bool) -> void:
     _ammo.add_theme_color_override("font_color", Color("e77761") if ammo >= 0 and ammo <= 1 else (GOLD if low_ammo else INK))
 
     var objective_color := GOLD
-    var objective_ratio := float(percent) / 100.0
+    var objective_ratio := 0.0
     var boss_active := boss_spawned and not boss_defeated and not mission_complete and boss_hp >= 0
+    var show_objective := boss_active or boss_defeated or mission_complete
+    if _objective_panel.visible != show_objective:
+        _objective_panel.visible = show_objective
+        _layout()
     _objective_title.text = "OPERACIÓN"
     if mission_complete:
         _objective.text = "MISIÓN COMPLETA"
@@ -314,7 +317,7 @@ func _refresh(force: bool) -> void:
         objective_color = Color("e77761") if boss_hp * 4 > boss_max_hp else Color("f2b063")
         objective_ratio = clampf(float(boss_hp) / float(maxi(1, boss_max_hp)), 0.0, 1.0)
     else:
-        _objective.text = "AVANCE  ·  %d%%" % percent
+        _objective.text = ""
     _objective.add_theme_color_override("font_color", objective_color)
     _objective_fill.color = objective_color
     _objective_fill.size.x = METER_WIDTH * objective_ratio

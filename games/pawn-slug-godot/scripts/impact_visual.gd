@@ -33,7 +33,7 @@ static func obstacle_surface(kind: String) -> String:
     match kind:
         "crate", "crate_stack", "cargo_crates", "barricade", "fallen_log", "root_mass":
             return "wood"
-        "barrels", "containers", "bollards", "cargo_container":
+        "barrels", "containers", "container_stack", "bollards", "cargo_container":
             return "metal"
         "rockfall", "bunker_block", "stone_ruin":
             return "concrete"
@@ -43,6 +43,9 @@ static func obstacle_surface(kind: String) -> String:
             return "neutral"
 
 static func draw_effect(canvas: Node2D, effect: Dictionary, reduced_motion: bool) -> void:
+    if String(effect.get("kind", "")) == "collapse":
+        draw_collapse(canvas, effect, reduced_motion)
+        return
     var position: Vector2 = effect["position"]
     var incoming: Vector2 = effect["incoming"]
     var reverse := -incoming
@@ -107,3 +110,54 @@ static func draw_core(canvas: Node2D, position: Vector2, color: Color, alpha: fl
     var opacity := 0.35 if reduced_motion else 0.48
     canvas.draw_circle(position, 5.0 * alpha + 1.5, Color(color.r, color.g, color.b, alpha * opacity))
     canvas.draw_circle(position, 1.5 + alpha * 1.8, Color(color.r, color.g, color.b, alpha * (0.50 if reduced_motion else 0.90)))
+
+# A bounded, short-lived debris burst. The same geometry drives wood splinters,
+# bent metal and masonry chunks, while dust makes the collapse readable.
+static func draw_collapse(canvas: Node2D, effect: Dictionary, reduced_motion: bool) -> void:
+    var rect: Rect2 = effect["rect"]
+    var surface := String(effect.get("surface", "neutral"))
+    var phase := clampf(float(effect["age"]) / maxf(float(effect["duration"]), 0.001), 0.0, 1.0)
+    var fade := 1.0 - phase
+    if fade <= 0.0:
+        return
+    var dust := Color("a3937d")
+    var debris := Color("9d754a")
+    if surface == "metal":
+        dust = Color("8a8580")
+        debris = Color("777970")
+    elif surface == "concrete":
+        dust = Color("a9a59b")
+        debris = Color("827f76")
+    elif surface == "dust":
+        dust = Color("b09a72")
+        debris = Color("8e805e")
+    var center := rect.get_center()
+    var width := minf(rect.size.x, 170.0)
+    var height := minf(rect.size.y, 100.0)
+    var seed := float(effect.get("seed", 0.0))
+    var count := 4 if reduced_motion else 9
+    for i in range(count):
+        var slot := float(i) / float(maxi(1, count - 1)) * 2.0 - 1.0
+        var drift := Vector2(slot * width * (0.25 + phase * 0.40), -height * phase * (0.3 + float(i % 3) * 0.12))
+        var puff := center + drift + Vector2(0, height * 0.24)
+        var radius := 4.0 + minf(width, height) * (0.08 + phase * 0.13) + float(i % 3) * 2.0
+        canvas.draw_circle(puff, radius, Color(dust.r, dust.g, dust.b, fade * 0.32))
+    if reduced_motion:
+        return
+    for i in range(12):
+        var side := -1.0 if i % 2 == 0 else 1.0
+        var speed := 0.45 + float((i * 7) % 9) * 0.075
+        var origin := center + Vector2(float((i * 23) % 101) / 100.0 * width - width * 0.5, float((i * 13) % 41) / 100.0 * height - height * 0.2)
+        var motion := Vector2(side * width * speed * phase, -height * speed * phase * 1.8 + height * phase * phase * 1.5)
+        var fragment := origin + motion
+        var length := 9.0 + float(i % 4) * 3.0 if surface == "wood" else 6.0 + float(i % 3) * 3.0
+        var thickness := 2.0 if surface == "wood" else 4.0
+        var rotation := (float(i) * 1.7 + seed + phase * (5.0 + float(i % 4))) * side
+        var axis := Vector2.RIGHT.rotated(rotation)
+        var cross := Vector2(-axis.y, axis.x)
+        var polygon := PackedVector2Array([fragment - axis * length * 0.5 - cross * thickness, fragment + axis * length * 0.5 - cross * thickness, fragment + axis * length * 0.4 + cross * thickness, fragment - axis * length * 0.5 + cross * thickness])
+        var tint := 0.8 + float(i % 3) * 0.1
+        canvas.draw_colored_polygon(polygon, Color(debris.r * tint, debris.g * tint, debris.b * tint, fade))
+        if surface == "metal" and phase < 0.45 and i % 3 == 0:
+            var spark := fragment + Vector2(side * 9.0, -6.0) * phase
+            canvas.draw_line(fragment, spark, Color(1.0, 0.78, 0.38, fade), 1.5)
