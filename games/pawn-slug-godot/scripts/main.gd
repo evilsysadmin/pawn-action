@@ -1425,14 +1425,17 @@ func _sync_enemy_visual(enemy: Dictionary, move_speed_scale: float) -> void:
     var visual = enemy_visuals.get(String(enemy["id"]))
     if visual == null:
         return
-    # Enemies keep their torso/weapon facing Matthias even while retreating,
-    # which reads as deliberate backpedalling instead of blind wandering.
-    # Facing hysteresis is presentation-only; never mutate the saved roster
-    # when rebuilding an enemy visual during mission restoration.
+    # Soldiers face their last acquired contact even while backpedalling.
+    # Do not let the sprite track a hidden player that the planner cannot see.
+    # Preserve facing after memory expires, without mutating the saved roster.
     var direction := float(visual._facing_sign)
-    var target_direction := EnemyUtilityAI.direction_to_target(player.global_position.x - float(enemy["x"]))
-    if not is_zero_approx(target_direction):
-        direction = target_direction
+    var mobile := _enemy_is_traversal_mobile(String(enemy["type"]))
+    var target_known := bool(enemy.get("alerted", false)) and float(enemy.get("ai_memory_remaining", 0.0)) > 0.0
+    if not mobile or target_known:
+        var target_x := float(enemy.get("ai_last_target_x", enemy["x"])) if mobile else float(player.global_position.x)
+        var target_direction := EnemyUtilityAI.direction_to_target(target_x - float(enemy["x"]))
+        if not is_zero_approx(target_direction):
+            direction = target_direction
     visual.sync_state(
         float(enemy["x"]),
         float(enemy.get("y", _floor_y)),
@@ -1740,7 +1743,11 @@ func _enemy_engaged(enemy: Dictionary, abs_distance: float) -> bool:
         return false
     if abs_distance <= _enemy_aggro_range() and not bool(enemy.get("alerted", false)):
         enemy["alerted"] = true
-        _enemy_remember_player(enemy, EnemyUtilityAI.HEARD_MEMORY_SECONDS)
+        # Proximity wakes the actor, but is not a sighting or a noise event.
+        # Mobile soldiers must acquire a real contact before chasing it.
+        var type := String(enemy["type"])
+        if not _enemy_is_traversal_mobile(type) or _enemy_has_line_of_sight(enemy, ENEMY_TYPES[type]):
+            _enemy_remember_player(enemy, EnemyUtilityAI.HEARD_MEMORY_SECONDS)
         if String(enemy.get("idle_pose", "")) != "":
             enemy["reaction"] = maxf(
                 float(enemy.get("reaction", 0.0)),
