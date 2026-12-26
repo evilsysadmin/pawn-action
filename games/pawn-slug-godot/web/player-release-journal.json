@@ -1,0 +1,6 @@
+[
+  {"id":"opening-industrial-detail","kind":"improvement","text":"El escenario industrial inicial tiene más altura y detalle."},
+  {"id":"matthias-running-animation","kind":"improvement","text":"La animación de carrera de Matthias se ve más natural."},
+  {"id":"illustrated-rook","kind":"improvement","text":"Nuevo sprite ilustrado para el jefe Panzer Rook."},
+  {"id":"cleaner-game-hud","kind":"improvement","text":"La interfaz durante la partida es más limpia."}
+]

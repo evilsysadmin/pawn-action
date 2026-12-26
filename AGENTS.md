@@ -23,3 +23,13 @@ This is the independent ShadowOps `evilsysadmin/pawn-action` repository. Respect
 
 - Keep changes small and reviewed through PRs. Do not treat successful tests as proof of a real staging deploy.
 - Preserve source ownership, game rules and existing integration boundaries; infrastructure, DNS, Pages, protected Identity, and associated credentials belong to `evilsysadmin/shadowops-infra`.
+
+## Player update notes
+
+Every player-visible change under the standalone game updates
+`games/pawn-slug-godot/web/player-release-journal.json` in the same PR:
+new stable ID, kind and concise Spanish plain text; keep the latest 12.
+For an internal-only change declare a single PR body line
+`Player notes: none - <concrete reason>`. CI checks the exact PR diff.
+The export stamps the journal and exact source SHA. Notes must use the
+protected Infra delivery contract; do not publish secrets or user data.
