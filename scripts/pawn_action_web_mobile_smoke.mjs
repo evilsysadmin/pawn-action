@@ -44,6 +44,10 @@ page.on('console', message => {
   }
 });
 await page.addInitScript(() => {
+  // Isolate touchscreen mechanics from real combat during this one mobile
+  // capture. The separate persistence and gameplay runs keep the full squad.
+  window.__pawnSlugVisualProbeX = 110;
+  window.__pawnSlugVisualProbeCalmRadius = 1800;
   window.__pawnActionEvents = [];
   window.__pawnActionEvalViolations = [];
   window.addEventListener('securitypolicyviolation', event => {
@@ -119,7 +123,17 @@ async function actionCounts() {
   }));
 }
 
+async function waitForPlayerRespawn() {
+  // The squad can kill Matthias during the real-browser capture. A dead player
+  // must not fire: wait for an actual respawn instead of racing that state.
+  await page.waitForFunction(() => {
+    const events = window.__pawnActionEvents || [];
+    return events.lastIndexOf('player-death') <= events.lastIndexOf('player-respawn');
+  }, null, {timeout: 15_000});
+}
+
 async function fireViaTouch() {
+  await waitForPlayerRespawn();
   const target = await expandedTarget(90, 88);
   const before = await actionCounts();
   await holdTouch(target, 650);
@@ -258,6 +272,26 @@ async function assertProtectedCrouchRequests() {
   const local = new URL(indexUrl);
   const origin = 'https://staging.pawnaction.shadowops.dpdns.org';
   const weapons = ['pistol', 'machinegun', 'shotgun', 'panzerfaust'];
+  const cdnOrigin = 'https://assets.chess-studio.shadowops.dpdns.org';
+  const atlasDirectory = '/pawn-slug-godot/releases/f9134382bb1adb60/pawn_slug_godot_atlases_v2/';
+  // Mirrors the production V6_ATLAS_SHA256 in matthias_art.gd.
+  const atlasDigests = {
+    pistol: 'f07fa7f1493e27ebbe7d5734e9389e08e69d911ff53a5365048dc15cfd44bfbf',
+    machinegun: 'cd3dcb3bde1dba13e5251873ab7dc28054d24671f0fcf5a1952f3c27f9733cbb',
+    shotgun: '58e32c39e21a1aab121eb7cfe59ddb146de1f61416db63a4191ac7adedcbcf65',
+    panzerfaust: '26823f87f27ea4fa60fe4173137e9135215c37dc3bf955ab0cd0ffbb192f7c90',
+  };
+  const atlases = new Map(await Promise.all(weapons.map(async weapon => {
+    const path = atlasDirectory + 'matthias_' + weapon + '_godot_strict_8x11_256_v6.png';
+    const response = await fetch(cdnOrigin + path, {redirect: 'error', signal: AbortSignal.timeout(45_000)});
+    if (!response.ok) throw new Error('Canonical fixture atlas ' + weapon + ': HTTP ' + response.status);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (createHash('sha256').update(bytes).digest('hex') !== atlasDigests[weapon]) {
+      throw new Error('Canonical fixture atlas hash mismatch: ' + weapon);
+    }
+    return [path, bytes];
+  })));
+  const servedAtlases = new Set();
   const paths = weapons.map(w => '/art/matthias/crouch-walk-v6/' + w + '.png');
   const target = new URL(local.pathname + '?stage=industrial_front_v1', origin);
   if (local.protocol !== 'http:' || local.hostname !== '127.0.0.1') {
@@ -272,13 +306,14 @@ async function assertProtectedCrouchRequests() {
   try {
     // Playwright routing does not cover every Chromium subsystem (notably
     // AudioWorklet). Resolve the production-shaped hostname to a private
-    // loopback TLS server in a separate browser process, and fail other DNS
-    // lookups. Trust only the ephemeral fixture certificate, never staging.
+    // loopback TLS server in a separate browser process. Only this fixture
+    // and its digest-verified CDN mirror resolve. Nothing reaches staging.
     const host = new URL(origin).hostname;
+    const cdnHost = new URL(cdnOrigin).hostname;
     const keyPath = join(fixtureDir, 'key.pem');
     const certPath = join(fixtureDir, 'cert.pem');
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-      '-days', '1', '-subj', '/CN=' + host, '-addext', 'subjectAltName=DNS:' + host,
+      '-days', '1', '-subj', '/CN=' + host, '-addext', 'subjectAltName=DNS:' + host + ',DNS:' + cdnHost,
       '-keyout', keyPath, '-out', certPath], {stdio: 'ignore'});
     const cert = await readFile(certPath);
     const pin = createHash('sha256').update(new X509Certificate(cert).publicKey.export({
@@ -286,8 +321,25 @@ async function assertProtectedCrouchRequests() {
     })).digest('base64');
     fixture = createServer({key: await readFile(keyPath), cert}, async (req, res) => {
       try {
-        if (req.headers.host !== host || !req.url?.startsWith('/') ||
-            req.url.startsWith('//')) {
+        if (!req.url?.startsWith('/') || req.url.startsWith('//')) {
+          res.writeHead(400).end();
+          return;
+        }
+        if (req.headers.host === cdnHost) {
+          const atlas = req.method === 'GET' ? atlases.get(req.url) : undefined;
+          if (!atlas) {
+            res.writeHead(404).end();
+            return;
+          }
+          servedAtlases.add(req.url);
+          res.writeHead(200, {
+            'access-control-allow-origin': origin,
+            'content-type': 'image/png',
+            'content-length': atlas.length,
+          }).end(atlas);
+          return;
+        }
+        if (req.headers.host !== host) {
           res.writeHead(400).end();
           return;
         }
@@ -339,9 +391,10 @@ async function assertProtectedCrouchRequests() {
       fixture.once('error', reject);
       fixture.listen(0, '127.0.0.1', resolve);
     });
+    const loopback = '127.0.0.1:' + fixture.address().port;
     isolatedBrowser = await chromium.launch({headless: true, args: [
       '--no-proxy-server',
-      '--host-resolver-rules=MAP ' + host + ' 127.0.0.1:' + fixture.address().port + ', MAP * ~NOTFOUND',
+      '--host-resolver-rules=MAP ' + host + ' ' + loopback + ', MAP ' + cdnHost + ' ' + loopback + ', MAP * ~NOTFOUND',
       '--ignore-certificate-errors-spki-list=' + pin,
     ]});
     const isolated = await isolatedBrowser.newContext({
@@ -367,14 +420,21 @@ async function assertProtectedCrouchRequests() {
       if (/refused to evaluate a string|unsafe-eval.*content security policy|content security policy.*unsafe-eval/i.test(message.text())) errors.push('Forbidden JS evaluation');
     });
     const responses = paths.map(p => run.waitForResponse(r => r.url() === origin + p && r.status() === 401, {timeout: 120000}));
-    await Promise.all([run.goto(target.href, {waitUntil:'domcontentloaded', timeout:45000}), ...responses]);
+    try {
+      await Promise.all([run.goto(target.href, {waitUntil:'domcontentloaded', timeout:45000}), ...responses]);
+    } catch (error) {
+      throw new Error('Protected crouch transport did not complete: ' + JSON.stringify({
+        servedAtlases: [...servedAtlases], requested: [...requested], errors,
+      }), {cause: error});
+    }
     await run.waitForSelector('canvas.is-ready', {state:'visible', timeout:60000});
     await run.waitForFunction(() => window.__crouchCiEvents.includes('ready'), null, {timeout:60000});
     // Wait for Godot's HTTPRequest completion callbacks, not merely network I/O.
     for (let attempt = 0; attempt < 50 && failed.size !== weapons.length; attempt++) await run.waitForTimeout(100);
     const violations = await run.evaluate(() => window.__crouchCiEvalViolations);
-    if (requested.size !== 4 || cookieSeen.size !== 4 || failed.size !== 4 || errors.length || violations.length) {
-      throw new Error('Protected crouch transport failed: ' + JSON.stringify({requested:[...requested], cookieSeen:[...cookieSeen], failed:[...failed], errors, violations}));
+    if (servedAtlases.size !== weapons.length || requested.size !== weapons.length ||
+        cookieSeen.size !== weapons.length || failed.size !== weapons.length || errors.length || violations.length) {
+      throw new Error('Protected crouch transport failed: ' + JSON.stringify({servedAtlases: [...servedAtlases], requested:[...requested], cookieSeen:[...cookieSeen], failed:[...failed], errors, violations}));
     }
     return {phase:'protected-crouch-transport', requested:4, sameOriginCookie:4, rejected401:4, actualWebExport:true, simulatedDelivery:true};
   } finally {

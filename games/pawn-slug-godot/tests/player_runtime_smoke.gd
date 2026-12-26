@@ -4,6 +4,7 @@ const PlayerProbe := preload("res://tests/player_probe.gd")
 const TouchControls := preload("res://scripts/touch_controls.gd")
 const MainRuntime := preload("res://scripts/main.gd")
 const EnemyUtilityAI := preload("res://scripts/enemy_utility_ai.gd")
+const EnemySkill := preload("res://scripts/enemy_skill.gd")
 const TraversalManager := preload("res://scripts/traversal_manager.gd")
 const EPSILON := 0.01
 
@@ -12,9 +13,36 @@ class WeaponArtProbe extends Node2D:
     var selected := ""
     func set_weapon(id: String) -> void:
         selected = id
+    func set_aim_direction(_direction: Vector2) -> void:
+        pass
+    func update_visual(_delta: float, _speed: float, _grounded: bool, _crouching: bool, _landed: bool, _vertical_speed: float, _facing: float, _fired: bool) -> void:
+        pass
 
 # Rendering stub only: the actual Player physics, input edges, collisions and
 # landing signal run without downloading the remote sprite atlases.
+class EnemyVisualProbe extends Node2D:
+    var _facing_sign := 1.0
+    var moving := false
+    var movement_speed_scale := 1.0
+    var moving_transitions := 0
+    var facing_changes := 0
+
+    func sync_state(
+        world_x: float, floor_y: float, facing: float, is_moving: bool,
+        _current_hp: int, _total_hp: int, move_speed_scale: float = 1.0
+    ) -> void:
+        position = Vector2(world_x, floor_y)
+        if not is_equal_approx(_facing_sign, facing):
+            facing_changes += 1
+        _facing_sign = -1.0 if facing < 0.0 else 1.0
+        if moving != is_moving:
+            moving_transitions += 1
+        moving = is_moving
+        movement_speed_scale = move_speed_scale
+
+    func set_idle_state(_idle_pose: String, _surprise: float) -> void:
+        pass
+
 class JumpArtProbe extends Node2D:
     func body_ready() -> bool:
         return true
@@ -709,6 +737,23 @@ func _run() -> void:
     _expect(EnemyUtilityAI.direction_to_target(-30.0) == -1.0, "target outside deadband to left")
     _expect(EnemyUtilityAI.direction_to_target(30.0) == 1.0, "target outside deadband to right")
 
+    # Rank is stable across movement, weapon and archetype changes.
+    var recruit := {"id": "base-pawn-0", "type": "pawn", "spawn_x": 160.0, "x": 160.0, "weapon": "pistol"}
+    var elite := {"id": "base-pawn-12", "type": "pawn", "spawn_x": 4600.0, "x": 4600.0, "weapon": "pistol"}
+    _expect(EnemySkill.rank_name(EnemySkill.rank_index(recruit, 110.0, 5050.0)) == "raso", "opening rank is recruit")
+    _expect(EnemySkill.rank_name(EnemySkill.rank_index(elite, 110.0, 5050.0)) == "elite", "late experienced pawn can be elite")
+    var veteran := elite.duplicate(true)
+    veteran["id"] = "base-pawn-13"
+    _expect(EnemySkill.rank_name(EnemySkill.rank_index(veteran, 110.0, 5050.0)) == "veterano", "late roster retains mixed ranks")
+    elite["x"] = 200.0
+    elite["weapon"] = "machinegun"
+    elite["type"] = "scout"
+    _expect(EnemySkill.rank_index(elite, 110.0, 5050.0) == 4, "rank independent of position, weapon and archetype")
+    for rank in range(1, 5):
+        _expect(EnemySkill.memory_seconds(rank, 1.6) > EnemySkill.memory_seconds(rank - 1, 1.6), "experienced units retain contact longer")
+    _expect(EnemySkill.ladder_cost(0, 100.0, 0.0, 500.0) < EnemySkill.ladder_cost(0, 180.0, 0.0, 80.0), "recruit favors nearby ladder")
+    _expect(EnemySkill.ladder_cost(4, 100.0, 0.0, 500.0) > EnemySkill.ladder_cost(4, 180.0, 0.0, 80.0), "elite weighs tactical exit near last contact")
+
     # Enemy traversal probe: mobile enemies should read authored geometry
     # instead of freezing below platforms or phasing through crates/pits.
     var enemy_probe = MainRuntime.new()
@@ -748,6 +793,8 @@ func _run() -> void:
     )
     enemy_probe._enemy_suppression_remaining = 0.0
     enemy_probe._enemy_suppression_origin_x = -INF
+    # These traces start in active combat, after the opening truce.
+    enemy_probe._hostile_grace_remaining = 0.0
 
     enemy_probe.enemies.clear()
     enemy_probe.enemies.append({
@@ -999,6 +1046,30 @@ func _run() -> void:
     _expect(String(committed_climber["traversal_mode"]) == "ground", "climber completes ladder despite changing intentions")
     _expect(absf(float(committed_climber["y"]) - 456.0) <= EPSILON, "climber reaches authored landing height")
 
+    # Real route selector chooses between equal-height authored ladders
+    # based on rank and remembered target, not on the hidden player's X.
+    var original_ladders: Array = enemy_probe._stage_manifest["ladders"].duplicate(true)
+    enemy_probe._stage_manifest["ladders"] = [
+        {"x": 150.0, "top_y": 456.0, "bottom_y": 610.0, "w": 30.0, "exit_dir": 1.0},
+        {"x": 500.0, "top_y": 456.0, "bottom_y": 610.0, "w": 30.0, "exit_dir": 1.0},
+    ]
+    var rank_probe := ladder_enemy.duplicate(true)
+    rank_probe["id"] = "base-commando-0"
+    rank_probe["spawn_x"] = 160.0
+    rank_probe["ai_target_x"] = 580.0
+    var recruit_route: Dictionary = enemy_probe._enemy_route_ladder_toward(rank_probe, 456.0)
+    _expect(float(recruit_route.get("x", -1.0)) == 150.0, "recruit selects nearest useful ladder")
+    rank_probe["spawn_x"] = 4600.0
+    var elite_route: Dictionary = enemy_probe._enemy_route_ladder_toward(rank_probe, 456.0)
+    _expect(float(elite_route.get("x", -1.0)) == 500.0, "elite selects useful exit toward last-known target")
+    # Even an elite cannot rank a ladder which makes no vertical progress.
+    enemy_probe._stage_manifest["ladders"] = [
+        {"x": 500.0, "top_y": 300.0, "bottom_y": 610.0, "w": 30.0, "exit_dir": 1.0},
+    ]
+    _expect(enemy_probe._enemy_route_ladder_toward(rank_probe, 520.0).is_empty(),
+        "rank cannot bypass the net vertical progress gate")
+    enemy_probe._stage_manifest["ladders"] = original_ladders
+
     var route_ladder := enemy_probe._enemy_route_ladder_toward(ladder_enemy, 456.0)
     _expect(not route_ladder.is_empty(), "enemigo móvil encuentra escalera que conecta su nivel con Matthias")
     if not route_ladder.is_empty():
@@ -1094,6 +1165,192 @@ func _run() -> void:
     _expect(moving_ticks > 0 and moving_ticks < 330, "enemy moves then settles rather than freezing or running indefinitely")
     _expect(direction_reversals == 0, "stationary target produces zero horizontal reversals over 360 physics ticks")
     print("ENEMY_TEMPORAL_TRACE ticks=360 reversals=%d moving=%d final_x=%.2f" % [direction_reversals, moving_ticks, float(steady_enemy["x"])])
+
+    # Exercise the actual _update_enemies loop with three archetypes and
+    # their visual adapters, not just isolated planner/movement helpers.
+    # A stationary target should yield one deliberate movement phase per
+    # soldier, stable facing and no repeated idle/run animation toggling.
+    var group_target := PlayerProbe.new()
+    group_target.position = Vector2(1000.0, 568.0)
+    enemy_probe.add_child(group_target)
+    enemy_probe.player = group_target
+    enemy_probe._world_size = Vector2(1800.0, 720.0)
+    enemy_probe._obstacles.clear()
+    enemy_probe._platforms.clear()
+    enemy_probe._stage_manifest = {"ladders": [], "pits": []}
+    enemy_probe._enemy_suppression_remaining = 0.0
+    enemy_probe._enemy_suppression_origin_x = -INF
+    # These traces start in active combat, after the opening truce.
+    enemy_probe._hostile_grace_remaining = 0.0
+    enemy_probe.enemies.clear()
+    enemy_probe.enemy_visuals.clear()
+
+    var group_specs := [
+        {"id": "group-near-left", "type": "pawn", "x": 940.0},
+        {"id": "group-near-right", "type": "commando", "x": 1060.0},
+        {"id": "group-approach", "type": "scout", "x": 1450.0},
+    ]
+    var group_visuals := {}
+    var group_last_x := {}
+    var group_last_direction := {}
+    var group_reversals := {}
+    var group_intent := {}
+    var group_intent_changes := {}
+    var group_moving_ticks := {}
+    for spec in group_specs:
+        var group_id := String(spec["id"])
+        enemy_probe.enemies.append({
+            "id": group_id, "type": String(spec["type"]), "role": "assaulter",
+            "x": float(spec["x"]), "spawn_x": float(spec["x"]), "y": 610.0,
+            "vy": 0.0, "on_ground": true, "traversal_mode": "ground",
+            "air_direction": 0.0, "air_speed_scale": 1.0,
+            "alerted": true, "reaction": 0.0, "hp": 60, "max_hp": 60,
+            "weapon": "pistol", "cooldown": 999.0,
+            "ai_intent": EnemyUtilityAI.INTENT_HOLD,
+            "ai_decision_timer": 0.0, "ai_commit_remaining": 0.0,
+            "ai_memory_remaining": 0.0,
+        })
+        var visual := EnemyVisualProbe.new()
+        # Seed the already-established target-facing direction so the trace
+        # counts real mid-combat flips, not the initial visual construction.
+        visual._facing_sign = -1.0 if float(spec["x"]) > group_target.global_position.x else 1.0
+        enemy_probe.add_child(visual)
+        group_visuals[group_id] = visual
+        enemy_probe.enemy_visuals[group_id] = visual
+        group_last_x[group_id] = float(spec["x"])
+        group_last_direction[group_id] = 0.0
+        group_reversals[group_id] = 0
+        group_intent[group_id] = EnemyUtilityAI.INTENT_HOLD
+        group_intent_changes[group_id] = 0
+        group_moving_ticks[group_id] = 0
+
+    for tick in range(360):
+        enemy_probe._update_enemies(1.0 / 60.0)
+        for enemy in enemy_probe.enemies:
+            var group_id := String(enemy["id"])
+            var current_x := float(enemy["x"])
+            var displacement := current_x - float(group_last_x[group_id])
+            if absf(displacement) > EPSILON:
+                var direction := signf(displacement)
+                if not is_zero_approx(float(group_last_direction[group_id])) and direction != float(group_last_direction[group_id]):
+                    group_reversals[group_id] = int(group_reversals[group_id]) + 1
+                group_last_direction[group_id] = direction
+                group_moving_ticks[group_id] = int(group_moving_ticks[group_id]) + 1
+            group_last_x[group_id] = current_x
+            var intent := String(enemy.get("ai_intent", ""))
+            if intent != String(group_intent[group_id]):
+                group_intent_changes[group_id] = int(group_intent_changes[group_id]) + 1
+                group_intent[group_id] = intent
+
+    var total_group_moving_ticks := 0
+    for group_id in group_visuals:
+        var visual: EnemyVisualProbe = group_visuals[group_id]
+        total_group_moving_ticks += int(group_moving_ticks[group_id])
+        _expect(int(group_reversals[group_id]) == 0,
+            group_id + " never reverses direction against a stationary target")
+        _expect(int(group_intent_changes[group_id]) <= 2,
+            group_id + " does not flap between tactical intents")
+        _expect(visual.moving_transitions <= 2,
+            group_id + " visual does not flicker between idle and run")
+        _expect(visual.facing_changes == 0,
+            group_id + " facing remains stable while retreating or advancing")
+    _expect(total_group_moving_ticks > 0,
+        "full enemy update loop moves the group before settling")
+    print("ENEMY_GROUP_TRACE ticks=360 reversals=%s intent_changes=%s visual_transitions=%s moving_ticks=%s" % [
+        str(group_reversals), str(group_intent_changes),
+        str(group_visuals.values().map(func(v): return v.moving_transitions)),
+        str(group_moving_ticks),
+    ])
+
+    # The former knight-only chase path ignored a retreat or shoot intent.
+    # Run the real full enemy loop on both sides of Matthias for six seconds.
+    # Assert useful retreat distance, stable facing and no repeat leap.
+    for side in [-1.0, 1.0]:
+        enemy_probe.enemies.clear()
+        enemy_probe.enemy_visuals.clear()
+        var knight := enemy_probe._enemy_from_spawn(
+            {"type": "knight", "x": 1000.0 + side * 40.0, "y": 610.0},
+            0, "knight-retreat")
+        knight["weapon"] = "pistol"
+        knight["role"] = "assaulter"
+        knight["alerted"] = true
+        knight["reaction"] = 0.0
+        knight["cooldown"] = 999.0
+        knight["leap_cooldown"] = 0.0
+        enemy_probe.enemies.append(knight)
+        var knight_visual := EnemyVisualProbe.new()
+        knight_visual._facing_sign = -side
+        enemy_probe.add_child(knight_visual)
+        enemy_probe.enemy_visuals[knight["id"]] = knight_visual
+        var reversals := 0
+        var last_x := float(knight["x"])
+        var last_direction := 0.0
+        var knight_moving_ticks := 0
+        var airborne_ticks := 0
+        for tick in range(360):
+            enemy_probe._update_enemies(1.0 / 60.0)
+            var current_x := float(knight["x"])
+            var displacement := current_x - last_x
+            if absf(displacement) > EPSILON:
+                var movement_direction := signf(displacement)
+                if not is_zero_approx(last_direction) and movement_direction != last_direction:
+                    reversals += 1
+                last_direction = movement_direction
+                knight_moving_ticks += 1
+            last_x = current_x
+            if not bool(knight["on_ground"]):
+                airborne_ticks += 1
+        var final_gap := absf(float(knight["x"]) - 1000.0)
+        _expect(final_gap >= 144.0 and final_gap <= 180.0,
+            "knight retreats into useful firing band on side %s" % side)
+        _expect(knight_moving_ticks > 0 and knight_moving_ticks < 330 and reversals == 0,
+            "knight moves once then settles without reversing")
+        _expect(airborne_ticks == 0 and knight_visual.facing_changes == 0 and knight_visual.moving_transitions <= 2,
+            "knight neither hops nor flips at point-blank range")
+        print("ENEMY_KNIGHT_TRACE side=%s gap=%.2f reversals=%d moving=%d airborne=%d" % [
+            side, final_gap, reversals, knight_moving_ticks, airborne_ticks])
+        knight_visual.free()
+
+    # Retain legacy type IDs and tolerate the obsolete cooldown on restored
+    # enemies. No combat leap should occur on clear terrain, even when it
+    # would have been eligible under the old special-move rule.
+    var assault_soldier := enemy_probe._enemy_from_spawn(
+        {"type": "knight", "x": 720.0, "y": 610.0}, 0, "assault-advance")
+    _expect(not assault_soldier.has("leap_cooldown"), "new soldiers have no chess leap timer")
+    assault_soldier["alerted"] = true
+    assault_soldier["ai_intent"] = EnemyUtilityAI.INTENT_ADVANCE
+    assault_soldier["ai_target_x"] = 1000.0
+    assault_soldier["ai_target_foot_y"] = 610.0
+    assault_soldier["leap_cooldown"] = 0.0
+    var assault_stats: Dictionary = enemy_probe.ENEMY_TYPES["knight"]
+    for tick in range(120):
+        enemy_probe._update_soldier_movement(assault_soldier, assault_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
+        enemy_probe._update_enemy_vertical(assault_soldier, 1.0 / 60.0)
+        _expect(bool(assault_soldier["on_ground"]) and absf(float(assault_soldier["y"]) - 610.0) <= EPSILON,
+            "clear-floor advance never triggers a special leap")
+    _expect(float(assault_soldier["x"]) > 720.0 and absf(float(assault_soldier["x"]) - 775.0) <= 2.0,
+        "assault soldier advances to its firing distance rather than charging through the target")
+
+    # Ordinary obstacle traversal still works for the legacy assault class.
+    assault_soldier["x"] = 720.0
+    enemy_probe._obstacles.append(Rect2(805.0, 550.0, 80.0, 60.0))
+    assault_soldier["ai_intent"] = EnemyUtilityAI.INTENT_TRAVERSE
+    enemy_probe._update_soldier_movement(assault_soldier, assault_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
+    _expect(not bool(assault_soldier["on_ground"]) and float(assault_soldier["vy"]) < 0.0,
+        "assault soldier still jumps for actual terrain")
+    var terrain_vy := float(assault_soldier["vy"])
+    enemy_probe._update_enemy_vertical(assault_soldier, 1.0 / 60.0)
+    _expect(absf(float(assault_soldier["vy"]) - terrain_vy - enemy_probe.ENEMY_TRAVERSAL_GRAVITY / 60.0) <= EPSILON,
+        "all mobile soldiers use shared traversal gravity")
+    assault_soldier["ai_intent"] = EnemyUtilityAI.INTENT_HOLD
+    for tick in range(120):
+        if bool(assault_soldier["on_ground"]):
+            break
+        enemy_probe._update_soldier_movement(assault_soldier, assault_stats, 225.0, 280.0, 280.0, 1.0 / 60.0)
+        enemy_probe._update_enemy_vertical(assault_soldier, 1.0 / 60.0)
+    _expect(bool(assault_soldier["on_ground"]) and float(assault_soldier["x"]) > 805.0,
+        "ordinary traversal completes despite a changed intent")
+    enemy_probe._obstacles.clear()
 
     enemy_probe.free()
 
