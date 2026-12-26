@@ -1,5 +1,10 @@
 import { createRequire } from 'node:module';
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:https';
+import { execFileSync } from 'node:child_process';
+import { X509Certificate, createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const requireFromE2e = createRequire(new URL('../e2e/package.json', import.meta.url));
 const { chromium } = requireFromE2e('playwright');
@@ -260,6 +265,188 @@ async function assertRenderedEdges(targetPage, name) {
   return {phase: name, edges, box};
 }
 
+// Run the actual Web export at a wholly intercepted staging origin. This
+// checks the staging-only runtime path under CSP, without contacting staging,
+// using credentials, or pretending a fixture is approved sprite artwork.
+async function assertProtectedCrouchRequests() {
+  const local = new URL(indexUrl);
+  const origin = 'https://staging.pawnaction.shadowops.dpdns.org';
+  const weapons = ['pistol', 'machinegun', 'shotgun', 'panzerfaust'];
+  const cdnOrigin = 'https://assets.chess-studio.shadowops.dpdns.org';
+  const atlasDirectory = '/pawn-slug-godot/releases/f9134382bb1adb60/pawn_slug_godot_atlases_v2/';
+  // Mirrors the production V6_ATLAS_SHA256 in matthias_art.gd.
+  const atlasDigests = {
+    pistol: 'f07fa7f1493e27ebbe7d5734e9389e08e69d911ff53a5365048dc15cfd44bfbf',
+    machinegun: 'cd3dcb3bde1dba13e5251873ab7dc28054d24671f0fcf5a1952f3c27f9733cbb',
+    shotgun: '58e32c39e21a1aab121eb7cfe59ddb146de1f61416db63a4191ac7adedcbcf65',
+    panzerfaust: '26823f87f27ea4fa60fe4173137e9135215c37dc3bf955ab0cd0ffbb192f7c90',
+  };
+  const atlases = new Map(await Promise.all(weapons.map(async weapon => {
+    const path = atlasDirectory + 'matthias_' + weapon + '_godot_strict_8x11_256_v6.png';
+    const response = await fetch(cdnOrigin + path, {redirect: 'error', signal: AbortSignal.timeout(45_000)});
+    if (!response.ok) throw new Error('Canonical fixture atlas ' + weapon + ': HTTP ' + response.status);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (createHash('sha256').update(bytes).digest('hex') !== atlasDigests[weapon]) {
+      throw new Error('Canonical fixture atlas hash mismatch: ' + weapon);
+    }
+    return [path, bytes];
+  })));
+  const servedAtlases = new Set();
+  const paths = weapons.map(w => '/art/matthias/crouch-walk-v6/' + w + '.png');
+  const target = new URL(local.pathname + '?stage=industrial_front_v1', origin);
+  if (local.protocol !== 'http:' || local.hostname !== '127.0.0.1') {
+    throw new Error('Protected crouch fixture requires a local HTTP export');
+  }
+  const fixtureDir = await mkdtemp(join(tmpdir(), 'pawn-crouch-ci-'));
+  let fixture, isolatedBrowser;
+  const requested = new Set();
+  const cookieSeen = new Set();
+  const failed = new Set();
+  const errors = [];
+  try {
+    // Playwright routing does not cover every Chromium subsystem (notably
+    // AudioWorklet). Resolve the production-shaped hostname to a private
+    // loopback TLS server in a separate browser process. Only this fixture
+    // and its digest-verified CDN mirror resolve. Nothing reaches staging.
+    const host = new URL(origin).hostname;
+    const cdnHost = new URL(cdnOrigin).hostname;
+    const keyPath = join(fixtureDir, 'key.pem');
+    const certPath = join(fixtureDir, 'cert.pem');
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-days', '1', '-subj', '/CN=' + host, '-addext', 'subjectAltName=DNS:' + host + ',DNS:' + cdnHost,
+      '-keyout', keyPath, '-out', certPath], {stdio: 'ignore'});
+    const cert = await readFile(certPath);
+    const pin = createHash('sha256').update(new X509Certificate(cert).publicKey.export({
+      type: 'spki', format: 'der',
+    })).digest('base64');
+    fixture = createServer({key: await readFile(keyPath), cert}, async (req, res) => {
+      try {
+        if (!req.url?.startsWith('/') || req.url.startsWith('//')) {
+          res.writeHead(400).end();
+          return;
+        }
+        if (req.headers.host === cdnHost) {
+          const atlas = req.method === 'GET' ? atlases.get(req.url) : undefined;
+          if (!atlas) {
+            res.writeHead(404).end();
+            return;
+          }
+          servedAtlases.add(req.url);
+          res.writeHead(200, {
+            'access-control-allow-origin': origin,
+            'content-type': 'image/png',
+            'content-length': atlas.length,
+          }).end(atlas);
+          return;
+        }
+        if (req.headers.host !== host) {
+          res.writeHead(400).end();
+          return;
+        }
+        const url = new URL(req.url, origin);
+        if (url.origin !== origin) {
+          res.writeHead(400).end();
+          return;
+        }
+        if (paths.includes(url.pathname) && !url.search && req.method === 'GET') {
+          requested.add(url.pathname);
+          if ((req.headers.cookie || '').split(';').some(v => v.trim() === 'pawn_crouch_ci=fixture')) {
+            cookieSeen.add(url.pathname);
+          }
+          res.writeHead(401, {'content-type': 'application/json'}).end('{"error":"authentication_required"}');
+          return;
+        }
+        if (url.pathname.startsWith('/art/')) {
+          res.writeHead(404).end();
+          return;
+        }
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405).end();
+          return;
+        }
+        // Only local CI output; no cookies, credentials or other request
+        // headers forwarded, and no redirect may escape the loopback export.
+        const source = new URL(local.origin);
+        source.pathname = url.pathname;
+        source.search = url.search;
+        const response = await fetch(source.href, {method: req.method, redirect: 'manual'});
+        if (response.status >= 300 && response.status < 400) {
+          throw new Error('Unexpected local export redirect: ' + url.pathname);
+        }
+        const headers = {};
+        for (const name of ['content-type', 'cross-origin-opener-policy',
+          'cross-origin-embedder-policy', 'cross-origin-resource-policy']) {
+          if (response.headers.has(name)) headers[name] = response.headers.get(name);
+        }
+        if (url.pathname === local.pathname) headers['content-security-policy'] = protectedCsp;
+        const body = Buffer.from(await response.arrayBuffer());
+        res.writeHead(response.status, headers).end(body);
+      } catch (error) {
+        errors.push('Local fixture: ' + String(error));
+        if (!res.headersSent) res.writeHead(502);
+        res.end();
+      }
+    });
+    await new Promise((resolve, reject) => {
+      fixture.once('error', reject);
+      fixture.listen(0, '127.0.0.1', resolve);
+    });
+    const loopback = '127.0.0.1:' + fixture.address().port;
+    isolatedBrowser = await chromium.launch({headless: true, args: [
+      '--no-proxy-server',
+      '--host-resolver-rules=MAP ' + host + ' ' + loopback + ', MAP ' + cdnHost + ' ' + loopback + ', MAP * ~NOTFOUND',
+      '--ignore-certificate-errors-spki-list=' + pin,
+    ]});
+    const isolated = await isolatedBrowser.newContext({
+      viewport: {width: 1280, height: 720}, serviceWorkers: 'block',
+    });
+    // Non-secret sentinel only, scoped to this disposable context.
+    await isolated.addCookies([{ name: 'pawn_crouch_ci', value: 'fixture', url: origin, secure: true, httpOnly: true, sameSite: 'Strict' }]);
+    const run = await isolated.newPage();
+    await run.addInitScript(() => {
+      window.__crouchCiEvents = [];
+      window.__crouchCiEvalViolations = [];
+      window.addEventListener('message', e => {
+        if (e.data?.source === 'pawn-slug-godot') window.__crouchCiEvents.push(e.data.type);
+      });
+      window.addEventListener('securitypolicyviolation', e => {
+        if (e.blockedURI === 'eval') window.__crouchCiEvalViolations.push(e.effectiveDirective);
+      });
+    });
+    run.on('pageerror', e => errors.push(String(e)));
+    run.on('console', message => {
+      const match = /^Matthias crouch-walk unavailable: weapon=(pistol|machinegun|shotgun|panzerfaust) result=\d+ http=401$/.exec(message.text());
+      if (match) failed.add(match[1]);
+      if (/refused to evaluate a string|unsafe-eval.*content security policy|content security policy.*unsafe-eval/i.test(message.text())) errors.push('Forbidden JS evaluation');
+    });
+    const responses = paths.map(p => run.waitForResponse(r => r.url() === origin + p && r.status() === 401, {timeout: 120000}));
+    try {
+      await Promise.all([run.goto(target.href, {waitUntil:'domcontentloaded', timeout:45000}), ...responses]);
+    } catch (error) {
+      throw new Error('Protected crouch transport did not complete: ' + JSON.stringify({
+        servedAtlases: [...servedAtlases], requested: [...requested], errors,
+      }), {cause: error});
+    }
+    await run.waitForSelector('canvas.is-ready', {state:'visible', timeout:60000});
+    await run.waitForFunction(() => window.__crouchCiEvents.includes('ready'), null, {timeout:60000});
+    // Wait for Godot's HTTPRequest completion callbacks, not merely network I/O.
+    for (let attempt = 0; attempt < 50 && failed.size !== weapons.length; attempt++) await run.waitForTimeout(100);
+    const violations = await run.evaluate(() => window.__crouchCiEvalViolations);
+    if (servedAtlases.size !== weapons.length || requested.size !== weapons.length ||
+        cookieSeen.size !== weapons.length || failed.size !== weapons.length || errors.length || violations.length) {
+      throw new Error('Protected crouch transport failed: ' + JSON.stringify({servedAtlases: [...servedAtlases], requested:[...requested], cookieSeen:[...cookieSeen], failed:[...failed], errors, violations}));
+    }
+    return {phase:'protected-crouch-transport', requested:4, sameOriginCookie:4, rejected401:4, actualWebExport:true, simulatedDelivery:true};
+  } finally {
+    try {
+      await isolatedBrowser?.close();
+    } finally {
+      if (fixture?.listening) await new Promise(resolve => fixture.close(resolve));
+      await rm(fixtureDir, {recursive: true, force: true});
+    }
+  }
+}
+
 const results = { schema: 1, viewport, phases: [] };
 try {
   results.phases.push({ phase: 'cold', ...await boot() });
@@ -496,6 +683,8 @@ try {
   } finally {
     await persistenceContext.close();
   }
+
+  results.phases.push(await assertProtectedCrouchRequests());
 
   if (pageErrors.length > 0) {
     throw new Error('Mobile JS errors: ' + JSON.stringify(pageErrors));
