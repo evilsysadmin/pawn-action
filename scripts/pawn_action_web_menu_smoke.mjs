@@ -6,6 +6,10 @@ const output = process.env.PAWN_SLUG_CAPTURE_DIR || '/tmp/pawn-action-menu';
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+const polygonErrors = [];
+page.on('console', message => {
+  if (/Invalid polygon data|triangulation failed/i.test(message.text())) polygonErrors.push(message.text());
+});
 await page.addInitScript(() => {
   window.__menuEvents = [];
   window.addEventListener('message', e => {
@@ -23,6 +27,7 @@ try {
   await waitEvent('menu-ready');
   await page.waitForSelector('canvas.is-ready', { state: 'visible' });
   await page.waitForTimeout(300);
+  if (polygonErrors.length) throw new Error('Menu emits invalid polygon errors: ' + polygonErrors[0]);
   await page.screenshot({ path: output + '/front-menu-desktop.png' });
   if (await eventCount('ready')) throw new Error('Normal boot unexpectedly entered gameplay');
   // The actual menu owns keyboard focus; Enter activates the focused Play button.
@@ -154,6 +159,7 @@ try {
   if (await eventCount('mission-restored') || await page.evaluate(k => sessionStorage.getItem(k) !== null, harborKey)) {
     throw new Error('Fresh navigation retained previous tab mission slots');
   }
+  if (polygonErrors.length) throw new Error('Web runtime emits invalid polygon errors: ' + polygonErrors[0]);
   console.log('Pawn Action Web menu: real boot, play, pause, return, responsive capture, cancel-safe new game, stage isolation, probe isolation, fresh navigation');
 } finally {
   await browser.close();

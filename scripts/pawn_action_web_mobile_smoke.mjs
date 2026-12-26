@@ -31,8 +31,23 @@ await enforceProtectedPolicy(context);
 const page = await context.newPage();
 const pageErrors = [];
 page.on('pageerror', (error) => pageErrors.push(String(error)));
+// Godot may catch a JS eval failure without emitting pageerror. Never let
+// the protected document silently lose art or other bridge functionality.
+page.on('console', message => {
+  if (/refused to evaluate a string|unsafe-eval.*content security policy|content security policy.*unsafe-eval/i.test(message.text())) {
+    pageErrors.push('Forbidden JS evaluation: ' + message.text());
+  }
+});
 await page.addInitScript(() => {
+  // Isolate touchscreen mechanics from real combat during this one mobile
+  // capture. The separate persistence and gameplay runs keep the full squad.
+  window.__pawnSlugVisualProbeX = 110;
+  window.__pawnSlugVisualProbeCalmRadius = 1800;
   window.__pawnActionEvents = [];
+  window.__pawnActionEvalViolations = [];
+  window.addEventListener('securitypolicyviolation', event => {
+    if (event.blockedURI === 'eval') window.__pawnActionEvalViolations.push(event.effectiveDirective);
+  });
   window.addEventListener('message', (event) => {
     if (event.data?.source === 'pawn-slug-godot') {
       window.__pawnActionEvents.push(String(event.data.type || ''));
@@ -56,7 +71,12 @@ async function boot({ reload = false } = {}) {
     width: innerWidth,
     height: innerHeight,
     events: window.__pawnActionEvents,
+    bridgeOrigin: window.pawnActionBridge?.currentOrigin(),
+    evalViolations: window.__pawnActionEvalViolations,
   }));
+  if (status.bridgeOrigin !== new URL(indexUrl).origin || status.evalViolations.length) {
+    throw new Error('Protected origin bridge failed: ' + JSON.stringify(status));
+  }
   if (status.touch < 1 || status.width <= status.height) {
     throw new Error('Invalid mobile landscape context: ' + JSON.stringify(status));
   }
@@ -98,7 +118,17 @@ async function actionCounts() {
   }));
 }
 
+async function waitForPlayerRespawn() {
+  // The squad can kill Matthias during the real-browser capture. A dead player
+  // must not fire: wait for an actual respawn instead of racing that state.
+  await page.waitForFunction(() => {
+    const events = window.__pawnActionEvents || [];
+    return events.lastIndexOf('player-death') <= events.lastIndexOf('player-respawn');
+  }, null, {timeout: 15_000});
+}
+
 async function fireViaTouch() {
+  await waitForPlayerRespawn();
   const target = await expandedTarget(90, 88);
   const before = await actionCounts();
   await holdTouch(target, 650);
@@ -118,6 +148,47 @@ async function grenadeViaTouch() {
     throw new Error('Expanded GR touch failed: ' + JSON.stringify({target, before, after}));
   }
   return {target, throws: after.grenades - before.grenades, unwantedShots: 0};
+}
+
+// Real browser multi-touch: two independent contacts must reach the actual
+// exported Godot runtime; cancelling the gesture must release both holds.
+async function simultaneousFireAndGrenade() {
+  const fire = await expandedTarget(90, 88);
+  const grenade = await expandedTarget(84, 173);
+  const before = await actionCounts();
+  const client = await context.newCDPSession(page);
+  let after;
+  try {
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{id: 1, x: fire.x, y: fire.y},
+        {id: 2, x: grenade.x, y: grenade.y}],
+    });
+    try {
+      await page.waitForFunction(counts => {
+        const events = window.__pawnActionEvents;
+        return events.filter(e => e === 'player-fired').length > counts.shots &&
+          events.filter(e => e === 'grenade-thrown').length > counts.grenades;
+      }, before, {timeout: 5000});
+      after = await actionCounts();
+    } finally {
+      await client.send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
+    }
+  } finally {
+    await client.detach();
+  }
+  // Allow the event bridge to deliver anything already emitted, then prove
+  // no further shot occurs with the fingers cancelled.
+  await page.waitForTimeout(250);
+  const settled = await actionCounts();
+  await page.waitForTimeout(700);
+  const idle = await actionCounts();
+  if (idle.shots !== settled.shots || idle.grenades !== settled.grenades) {
+    throw new Error('Cancelled multi-touch left a held action: ' + JSON.stringify({settled, idle}));
+  }
+  const recovered = await fireViaTouch();
+  return {fire, grenade, shots: after.shots - before.shots,
+    throws: after.grenades - before.grenades, cancelReleased: true,
+    recoveryShots: recovered.shots};
 }
 
 // Hybrid touchscreen + physical mouse: an actual browser mouse must still
@@ -206,6 +277,8 @@ try {
   results.phases.push({ phase: 'reload', ...await boot({ reload: true }) });
   results.phases.push({ phase: 'touch-fire-after-reload', ...await fireViaTouch() });
   await page.screenshot({ path: outputDir + '/mobile-landscape-reload.png' });
+  results.phases.push({ phase: 'simultaneous-fire-grenade-cancel',
+    ...await simultaneousFireAndGrenade() });
 
   // A desktop window must fill wide and tall layouts, including live resize.
   const desktopContext = await browser.newContext({ viewport: {width: 1600, height: 800}, deviceScaleFactor: 1 });

@@ -1,6 +1,20 @@
 extends Node2D
 
 const MatthiasMotion := preload("res://scripts/matthias_motion.gd")
+const DIAGONAL_PREVIEW_META := "pawn_pistol_diagonal_preview_v1"
+# Both layers use their own local vertex coordinates, so the cut is independent
+# of atlas UVs and keeps the original unmodified frames in GPU memory.
+const STRIDE_CLIP_SHADER := """
+shader_type canvas_item;
+uniform float cut_y = 0.0;
+uniform bool upper = true;
+varying float sprite_y;
+void vertex() { sprite_y = VERTEX.y; }
+void fragment() {
+    if ((upper && sprite_y > cut_y) || (!upper && sprite_y <= cut_y)) discard;
+}
+"""
+const STRIDE_SEAM_Y := -24.0
 
 # Pawn Slug Matthias stays 2D. Godot owns the animation runtime: authored raster
 # sheets are sliced into SpriteFrames and AnimatedSprite2D plays them directly.
@@ -28,6 +42,26 @@ const CROUCH_PREVIEW_SHA := {
 const CROUCH_PREVIEW_META := "pawn_crouch_preview_v6"
 const CROUCH_PREVIEW_MAX_BYTES := 512 * 1024
 const CROUCH_PREVIEW_FPS := 24.0
+# Review-only vertical pair for the exact current strict-v6 pistol.
+const PISTOL_VERTICAL_PREVIEW_SHA := "e4f63a01920be062900e290a868061193a3cc24f5fe510eab9995ce62b1e8fac"
+const PISTOL_VERTICAL_PREVIEW_PATH := "/art/matthias/pistol_vertical_v2.webp"
+const PISTOL_VERTICAL_PREVIEW_MAX_BYTES := 1024 * 1024
+const PISTOL_VERTICAL_PREVIEW_FPS := 15.0
+const PISTOL_VERTICAL_PREVIEW_BODY_Y := -52.0
+const PISTOL_VERTICAL_PREVIEW_ACTIONS := ["shoot_up", "shoot_down"]
+# Cell-local muzzle aperture coordinates reviewed against this exact SHA.
+const PISTOL_VERTICAL_PREVIEW_MUZZLES := {
+    "shoot_up": [Vector2(145.43, 84.94), Vector2(148.14, 84.94), Vector2(147.33, 89.28), Vector2(147.33, 89.28), Vector2(147.87, 86.56), Vector2(148.14, 86.56), Vector2(147.87, 89.82), Vector2(147.87, 88.73)],
+    "shoot_down": [Vector2(128.88, 205.95), Vector2(127.79, 209.21), Vector2(127.25, 213.55), Vector2(127.25, 209.21), Vector2(128.61, 208.66), Vector2(127.25, 210.29), Vector2(127.25, 214.09), Vector2(127.79, 208.66)],
+}
+# Independent diagonal pair: same strict-v6 bank, separate immutable WebP.
+const PISTOL_DIAGONAL_PREVIEW_SHA := "425c047ba2f7e98e1d4e5f4903aff2b69c95c1fc7b0ad3ab1809c350d6d31d85"
+const PISTOL_DIAGONAL_PREVIEW_PATH := "/art/matthias/pistol_diagonal_v1.webp"
+const PISTOL_DIAGONAL_PREVIEW_ACTIONS := ["shoot_diag_up", "shoot_diag_down"]
+const PISTOL_DIAGONAL_PREVIEW_MUZZLES := {
+    "shoot_diag_up": [Vector2(175.13, 89.05), Vector2(172.70, 85.27), Vector2(174.05, 76.10), Vector2(173.51, 68.55), Vector2(174.05, 72.87), Vector2(172.16, 77.18), Vector2(174.05, 85.81), Vector2(173.51, 90.13)],
+    "shoot_diag_down": [Vector2(170.00, 174.28), Vector2(170.27, 169.43), Vector2(169.19, 154.86), Vector2(169.46, 169.43), Vector2(169.19, 169.97), Vector2(169.73, 170.50), Vector2(170.27, 174.28), Vector2(169.73, 172.66)],
+}
 const HISTORICAL_V9_ATLAS_URLS := {
     "pistol": "https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/matthias/head-integrity-v1/pistol/full/matthias-pistol-head-integrity-v1-24872d1905a9e759.png",
     "machinegun": "https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/matthias/head-integrity-v1/machinegun/full/matthias-machinegun-head-integrity-v1-de925d7487334e37.png",
@@ -274,6 +308,7 @@ const WALK_CYCLE_HZ_MAX := 1.60
 # This also narrows the walk -> run cadence jump while preserving stride phase.
 const RUN_CYCLE_HZ_MIN := 1.70
 const RUN_CYCLE_HZ_MAX := 2.00
+const MACHINEGUN_RUN_CYCLE_MULTIPLIER := 1.35
 const WALK_BOB_PX := 0.65
 const RUN_BOB_PX := 1.65
 const RUN_LEAN_DEGREES := 1.35
@@ -412,6 +447,9 @@ var _facing_root: Node2D
 var _fx_root: Node2D
 var _weapon_root: Node2D
 var _body: AnimatedSprite2D
+var _directional_legs: AnimatedSprite2D
+var _upper_clip: ShaderMaterial
+var _lower_clip: ShaderMaterial
 var _muzzle: Marker2D
 var _flash: Polygon2D
 var _master_request: HTTPRequest
@@ -430,6 +468,8 @@ var _bootstrap_complete := false
 var _canonical_recovery_attempted: Dictionary = {}
 var _canonical_recovery_idle := 0.0
 var _crouch_preview_attempted: Dictionary = {}
+var _pistol_vertical_preview_attempted := 0
+var _pistol_diagonal_preview_attempted := 0
 
 func _ready() -> void:
     _build_nodes()
@@ -497,6 +537,12 @@ func _admit_v6_bank(image: Image, bytes: PackedByteArray, weapon_id: String) -> 
     _directional_ready_by_weapon.erase(weapon_id)
     _directional_body_y_by_weapon.erase(weapon_id)
     _v6_sha_by_weapon[weapon_id] = actual
+    # Warm the matching stride even for weapons not currently equipped.
+    # Deferred and optional: no first-frame or arsenal bootstrap dependency.
+    if is_inside_tree():
+        call_deferred("_ensure_crouch_preview", weapon_id)
+        call_deferred("_ensure_pistol_vertical_preview", weapon_id)
+        call_deferred("_ensure_pistol_vertical_preview", weapon_id, true)
     return true
 
 func _crouch_preview_url(weapon_id: String, origin: String) -> String:
@@ -504,32 +550,56 @@ func _crouch_preview_url(weapon_id: String, origin: String) -> String:
         return ""
     return CROUCH_PREVIEW_ORIGIN + "/art/matthias/crouch-walk-v6/%s.png" % weapon_id
 
-func _ensure_crouch_preview(weapon_id: String) -> void:
-    if not OS.has_feature("web") or not _v6_sha_by_weapon.has(weapon_id):
-        return
-    var url := _crouch_preview_url(weapon_id, str(JavaScriptBridge.eval("window.location.origin")))
-    if url.is_empty():
-        return
+# Claim the exact current canonical bank once per actor, regardless of which
+# weapon is equipped. Also used by the offline scheduling regression.
+func _claim_crouch_preview_bank(weapon_id: String, origin: String) -> SpriteFrames:
+    if _crouch_preview_url(weapon_id, origin).is_empty() or not _v6_sha_by_weapon.has(weapon_id):
+        return null
     var frames: SpriteFrames = _full_frames_by_weapon.get(weapon_id)
     if frames == null or frames.has_animation("crouch_walk"):
-        return
+        return null
     var bank_id := frames.get_instance_id()
     if _crouch_preview_attempted.get(weapon_id, 0) == bank_id:
-        return
+        return null
     _crouch_preview_attempted[weapon_id] = bank_id
+    return frames
+
+func _ensure_crouch_preview(weapon_id: String) -> void:
+    if not OS.has_feature("web") or not is_inside_tree():
+        return
+    # Protected staging permits WASM, not JavaScript string evaluation.
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    if bridge == null:
+        return
+    var origin := str(bridge.currentOrigin())
+    var frames := _claim_crouch_preview_bank(weapon_id, origin)
+    if frames == null:
+        return
+    var url := _crouch_preview_url(weapon_id, origin)
     var request := HTTPRequest.new()
     request.timeout = 8.0
     request.max_redirects = 0
     request.body_size_limit = CROUCH_PREVIEW_MAX_BYTES
     add_child(request)
     request.request_completed.connect(_on_crouch_preview_loaded.bind(weapon_id, frames, request), CONNECT_ONE_SHOT)
-    if request.request(url) != OK:
+    var request_error := request.request(url)
+    if request_error != OK:
         request.queue_free()
+        print("Matthias crouch-walk unavailable: weapon=%s request_error=%d" % [weapon_id, request_error])
 
 func _on_crouch_preview_loaded(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, weapon_id: String, frames: SpriteFrames, request: HTTPRequest) -> void:
     request.queue_free()
-    if result == HTTPRequest.RESULT_SUCCESS and code == 200 and _admit_crouch_preview(weapon_id, frames, bytes):
+    if _full_frames_by_weapon.get(weapon_id) != frames:
+        return
+    if frames.has_animation("crouch_walk"):
+        return
+    if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+        print("Matthias crouch-walk unavailable: weapon=%s result=%d http=%d" % [weapon_id, result, code])
+        return
+    if _admit_crouch_preview(weapon_id, frames, bytes):
         print("Matthias staging crouch preview installed: " + weapon_id)
+    else:
+        print("Matthias crouch-walk unavailable: weapon=%s rejected pinned strip" % weapon_id)
 
 func _admit_crouch_preview(weapon_id: String, frames: SpriteFrames, bytes: PackedByteArray) -> bool:
     # Reject stale requests, fallback banks, duplicate overlays and all unpinned bytes.
@@ -556,6 +626,113 @@ func _admit_crouch_preview(weapon_id: String, frames: SpriteFrames, bytes: Packe
         texture.region = Rect2(i * 256, 0, 256, 256)
         frames.add_frame("crouch_walk", texture)
     frames.set_meta(CROUCH_PREVIEW_META, true)
+    return true
+
+func _pistol_vertical_preview_url(weapon_id: String, origin: String, diagonal: bool = false) -> String:
+    if weapon_id != "pistol" or origin != CROUCH_PREVIEW_ORIGIN:
+        return ""
+    return origin + (PISTOL_DIAGONAL_PREVIEW_PATH if diagonal else PISTOL_VERTICAL_PREVIEW_PATH)
+
+func _pistol_vertical_base_matches(frames: SpriteFrames, diagonal: bool = false) -> bool:
+    if frames == null or _full_frames_by_weapon.get("pistol") != frames:
+        return false
+    if String(_v6_sha_by_weapon.get("pistol", "")) != String(V6_ATLAS_SHA256["pistol"]):
+        return false
+    if not is_equal_approx(float(_full_body_y_by_weapon.get("pistol", INF)), PISTOL_VERTICAL_PREVIEW_BODY_Y):
+        return false
+    if not frames.has_animation("idle") or not frames.has_animation("shoot"):
+        return false
+    var sockets: Dictionary = _full_muzzle_by_weapon.get("pistol", {})
+    if sockets.is_empty():
+        return false
+    for action in (PISTOL_DIAGONAL_PREVIEW_ACTIONS if diagonal else PISTOL_VERTICAL_PREVIEW_ACTIONS):
+        if frames.has_animation(action) or sockets.has(action):
+            return false
+    return true
+
+func _claim_pistol_vertical_preview_bank(weapon_id: String, origin: String, diagonal: bool = false) -> SpriteFrames:
+    if _pistol_vertical_preview_url(weapon_id, origin, diagonal).is_empty():
+        return null
+    var frames: SpriteFrames = _full_frames_by_weapon.get("pistol")
+    if not _pistol_vertical_base_matches(frames, diagonal):
+        return null
+    var bank_id := frames.get_instance_id()
+    if diagonal:
+        if _pistol_diagonal_preview_attempted == bank_id:
+            return null
+        _pistol_diagonal_preview_attempted = bank_id
+    else:
+        if _pistol_vertical_preview_attempted == bank_id:
+            return null
+        _pistol_vertical_preview_attempted = bank_id
+    return frames
+
+func _ensure_pistol_vertical_preview(weapon_id: String, diagonal: bool = false) -> void:
+    if weapon_id != "pistol" or not OS.has_feature("web") or not is_inside_tree():
+        return
+    var bridge = JavaScriptBridge.get_interface("pawnActionBridge")
+    if bridge == null:
+        return
+    var origin := str(bridge.currentOrigin())
+    var frames := _claim_pistol_vertical_preview_bank(weapon_id, origin, diagonal)
+    if frames == null:
+        return
+    var request := HTTPRequest.new()
+    request.timeout = 8.0
+    request.max_redirects = 0
+    request.body_size_limit = PISTOL_VERTICAL_PREVIEW_MAX_BYTES
+    add_child(request)
+    request.request_completed.connect(_on_pistol_vertical_preview_loaded.bind(frames, request, diagonal), CONNECT_ONE_SHOT)
+    var error := request.request(_pistol_vertical_preview_url(weapon_id, origin, diagonal))
+    if error != OK:
+        request.queue_free()
+        print("Matthias pistol %s preview unavailable: request_error=%d" % ["diagonal" if diagonal else "vertical", error])
+
+func _on_pistol_vertical_preview_loaded(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, frames: SpriteFrames, request: HTTPRequest, diagonal: bool = false) -> void:
+    request.queue_free()
+    if not _pistol_vertical_base_matches(frames, diagonal):
+        return
+    if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+        print("Matthias pistol %s preview unavailable: result=%d http=%d" % ["diagonal" if diagonal else "vertical", result, code])
+        return
+    if _admit_pistol_vertical_preview(frames, bytes, diagonal):
+        print("Matthias staging pistol %s preview installed" % ("diagonal" if diagonal else "vertical"))
+    else:
+        print("Matthias pistol %s preview unavailable: rejected pinned pair" % ("diagonal" if diagonal else "vertical"))
+
+func _admit_pistol_vertical_preview(frames: SpriteFrames, bytes: PackedByteArray, diagonal: bool = false) -> bool:
+    # All checks before modifying the admitted base. A partial response, another
+    # weapon, historical bank, replaced bank or duplicate cannot install rows.
+    if not _pistol_vertical_base_matches(frames, diagonal):
+        return false
+    if bytes.is_empty() or bytes.size() > PISTOL_VERTICAL_PREVIEW_MAX_BYTES:
+        return false
+    var context := HashingContext.new()
+    if context.start(HashingContext.HASH_SHA256) != OK or context.update(bytes) != OK or context.finish().hex_encode() != (PISTOL_DIAGONAL_PREVIEW_SHA if diagonal else PISTOL_VERTICAL_PREVIEW_SHA):
+        return false
+    var image := Image.new()
+    if image.load_webp_from_buffer(bytes) != OK or image.get_size() != Vector2i(2048, 512):
+        return false
+    var page := ImageTexture.create_from_image(image)
+    var sockets: Dictionary = _full_muzzle_by_weapon["pistol"]
+    var actions: Array = PISTOL_DIAGONAL_PREVIEW_ACTIONS if diagonal else PISTOL_VERTICAL_PREVIEW_ACTIONS
+    var muzzles: Dictionary = PISTOL_DIAGONAL_PREVIEW_MUZZLES if diagonal else PISTOL_VERTICAL_PREVIEW_MUZZLES
+    for row in range(actions.size()):
+        var action: String = actions[row]
+        frames.add_animation(action)
+        frames.set_animation_loop(action, false)
+        frames.set_animation_speed(action, PISTOL_VERTICAL_PREVIEW_FPS)
+        var offsets: Array = []
+        for i in range(8):
+            var texture := AtlasTexture.new()
+            texture.atlas = page
+            texture.region = Rect2(i * 256, row * 256, 256, 256)
+            frames.add_frame(action, texture)
+            var pixel: Vector2 = muzzles[action][i]
+            offsets.append((pixel - Vector2(128.0, 128.0)) * BODY_SCALE + Vector2(0.0, PISTOL_VERTICAL_PREVIEW_BODY_Y))
+        sockets[action] = offsets
+    if diagonal:
+        frames.set_meta(DIAGONAL_PREVIEW_META, true)
     return true
 
 func _install_canonical_if_selected(weapon_id: String) -> void:
@@ -607,6 +784,7 @@ func set_weapon(kind: String) -> void:
     var next := kind if SOURCE_RECTS.has(kind) else "pistol"
     if next == _weapon and _body_ready and _rendered_weapon == next:
         return
+    _hide_directional_legs()
     _weapon = next
     _canonical_recovery_idle = 0.0
     _one_shot_action = ""
@@ -649,6 +827,7 @@ func set_combat_state(hurt_remaining: float, invuln_remaining: float, dead: bool
     _invuln_remaining = maxf(0.0, invuln_remaining)
     _dead = dead
     if _dead:
+        _hide_directional_legs()
         if _using_full_atlas and _animation_available("die"):
             _fx_root.rotation = 0.0
             _fx_root.position.y = 0.0
@@ -667,11 +846,15 @@ func set_combat_state(hurt_remaining: float, invuln_remaining: float, dead: bool
     _sync_modulate()
 
 func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, crouching: bool, landed_now: bool, vertical_speed: float, facing: float, fired_now: bool) -> void:
+    var carried_stride := _locomotion_phase() if _action in ["walk", "run"] and _animation_available(_action) else -1.0
+    if _directional_legs != null and _directional_legs.visible:
+        carried_stride = _directional_legs_phase()
     _facing = -1.0 if facing < 0.0 else 1.0
     _facing_root.scale.x = _facing
     _recover_canonical_atlas_if_needed(delta, on_floor and horizontal_speed_ratio <= 0.08 and not crouching and not fired_now and not _climbing and _one_shot_action.is_empty())
 
     if _climbing and _body_ready and not _dead:
+        _hide_directional_legs()
         _apply_climb_visual()
         _muzzle_remaining = 0.0
         _flash.visible = false
@@ -704,6 +887,12 @@ func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, 
     # the existing procedural recoil/muzzle path instead of restarting a
     # stationary firing pose on every shot.
     var authored_shoot_action := "" if crouch_locomoting else _shoot_action_for_state(on_floor, crouching, locomoting_now)
+    # A new shot in another direction cannot inherit the previous directional
+    # frame/socket (e.g. pistol UP then horizontal before the UP row ends).
+    if fired_now and _one_shot_action in ["shoot_up", "shoot_down", "shoot_diag_up", "shoot_diag_down"] and _one_shot_action != authored_shoot_action:
+        _one_shot_action = ""
+        _hold_one_shot = false
+        _action = ""
     if locomoting_now and _one_shot_action == "shoot":
         _one_shot_action = ""
         _hold_one_shot = false
@@ -735,10 +924,11 @@ func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, 
                     _action in ["walk", "run", "crouch_walk"]
                     and next in ["walk", "run", "crouch_walk"]
                 )
-                var stride_phase := _locomotion_phase() if preserve_stride_phase else 0.0
+                var resume_stride := next in ["walk", "run"] and carried_stride >= 0.0
+                var stride_phase := _locomotion_phase() if preserve_stride_phase else (carried_stride if resume_stride else 0.0)
                 _action = next
                 _play_action()
-                if preserve_stride_phase:
+                if preserve_stride_phase or resume_stride:
                     _restore_locomotion_phase(stride_phase)
             if _action in ["walk", "run", "crouch_walk"]:
                 _sync_locomotion_playback(horizontal_speed_ratio)
@@ -787,9 +977,93 @@ func update_visual(delta: float, horizontal_speed_ratio: float, on_floor: bool, 
     if not _dead and _action != "walk" and _action != "run":
         _fx_root.position.y = 0.0
     _fx_root.scale = _fx_root.scale.lerp(Vector2.ONE, minf(1.0, 12.0 * delta))
+    _sync_directional_legs(horizontal_speed_ratio, on_floor, crouching, carried_stride)
     _sync_muzzle()
     _sync_modulate()
     _flash.visible = _muzzle_remaining > 0.0 and _body_ready and not _dead
+
+func _directional_legs_phase() -> float:
+    if _directional_legs == null or _directional_legs.sprite_frames == null:
+        return 0.0
+    var count := _directional_legs.sprite_frames.get_frame_count(_directional_legs.animation)
+    if count <= 0:
+        return 0.0
+    return fposmod((float(_directional_legs.frame) + _directional_legs.frame_progress) / float(count), 1.0)
+
+func _hide_directional_legs() -> void:
+    if _directional_legs != null:
+        _directional_legs.visible = false
+        _directional_legs.stop()
+    if _body != null and _body.material == _upper_clip:
+        _body.material = null
+
+func _sync_directional_legs(speed: float, on_floor: bool, crouching: bool, carried_phase: float) -> void:
+    if _directional_legs == null or _body == null:
+        return
+    var frames := _body.sprite_frames
+    var trusted_locomotion_bank := (
+        _v6_sha_by_weapon.has(_rendered_weapon)
+        or _v9_ready_by_weapon.has(_rendered_weapon)
+    )
+    var machinegun_running := (
+        _rendered_weapon == "machinegun"
+        and speed > RUN_ENTER_SPEED_RATIO
+    )
+    var directional_fire_pose := (
+        _one_shot_action in ["shoot_up", "shoot_down", "shoot_diag_up", "shoot_diag_down"]
+        and frames != null
+        and frames.has_animation(_one_shot_action)
+    )
+    var eligible := (
+        _body_ready and not _dead and _hurt_remaining <= 0.0
+        and on_floor and not crouching and speed > 0.08
+        # A verified full bank can safely supply matching run frames beneath
+        # authored directional firing poses. The diagonal-preview marker is
+        # pistol-specific; other weapons use their own admitted atlas identity.
+        and trusted_locomotion_bank
+        and frames != null
+        and (machinegun_running or directional_fire_pose)
+    )
+    if not eligible:
+        _hide_directional_legs()
+        return
+
+    # The SMG walk bank has almost no lower-body travel. Keep its authored
+    # running stride underneath the upper-body pose while firing or sprinting.
+    var action := "run" if machinegun_running or speed > RUN_ENTER_SPEED_RATIO else "walk"
+    if not machinegun_running and _directional_legs.visible and _directional_legs.animation == "run" and speed > RUN_EXIT_SPEED_RATIO:
+        action = "run"
+    if not frames.has_animation(action) or frames.get_frame_count(action) <= 1:
+        _hide_directional_legs()
+        return
+    var changed := not _directional_legs.visible or _directional_legs.sprite_frames != frames or _directional_legs.animation != action
+    if changed:
+        var phase := _directional_legs_phase() if _directional_legs.visible else maxf(0.0, carried_phase)
+        _directional_legs.sprite_frames = frames
+        _directional_legs.play(action)
+        var frame_position := fposmod(phase, 1.0) * float(frames.get_frame_count(action))
+        _directional_legs.set_frame_and_progress(int(floor(frame_position)), frame_position - floor(frame_position))
+    var ratio := clampf(speed, 0.0, 1.0)
+    var stride_scale := V9_BODY_SCALE if _v9_ready_by_weapon.has(_rendered_weapon) else BODY_SCALE
+    var cycle_hz := WALK_CYCLE_HZ_MIN
+    if action == "run" or machinegun_running:
+        var run_t := clampf((ratio - RUN_EXIT_SPEED_RATIO) / maxf(0.001, 1.0 - RUN_EXIT_SPEED_RATIO), 0.0, 1.0)
+        cycle_hz = lerpf(RUN_CYCLE_HZ_MIN, RUN_CYCLE_HZ_MAX, smoothstep(0.0, 1.0, run_t))
+    else:
+        var walk_t := clampf(ratio / RUN_ENTER_SPEED_RATIO, 0.0, 1.0)
+        cycle_hz = lerpf(WALK_CYCLE_HZ_MIN, WALK_CYCLE_HZ_MAX, smoothstep(0.0, 1.0, walk_t))
+    if machinegun_running:
+        cycle_hz *= MACHINEGUN_RUN_CYCLE_MULTIPLIER
+    _directional_legs.speed_scale = float(frames.get_frame_count(action)) * cycle_hz / maxf(0.001, frames.get_animation_speed(action))
+    _directional_legs.position = Vector2(
+        0.0,
+        float(_full_body_y_by_weapon.get(_rendered_weapon, PISTOL_VERTICAL_PREVIEW_BODY_Y)),
+    )
+    _directional_legs.scale = Vector2(stride_scale, stride_scale)
+    _upper_clip.set_shader_parameter("cut_y", (STRIDE_SEAM_Y - _body.position.y) / _body.scale.y)
+    _lower_clip.set_shader_parameter("cut_y", (STRIDE_SEAM_Y - _directional_legs.position.y) / _directional_legs.scale.y)
+    _body.material = _upper_clip
+    _directional_legs.visible = true
 
 func _shoot_action_for_state(on_floor: bool, crouching: bool, locomoting_now: bool) -> String:
     if not _using_full_atlas:
@@ -893,6 +1167,24 @@ func _build_nodes() -> void:
     _body.frame_changed.connect(_on_body_frame_changed)
     _fx_root.add_child(_body)
 
+    _directional_legs = AnimatedSprite2D.new()
+    _directional_legs.name = "DirectionalStride"
+    _directional_legs.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+    _directional_legs.visible = false
+    # Keep the lower-body overlay above the scene background. Its shader clips
+    # away everything above the seam, so it cannot cover the torso or weapon.
+    _directional_legs.z_index = 0
+    _fx_root.add_child(_directional_legs)
+    var clip_shader := Shader.new()
+    clip_shader.code = STRIDE_CLIP_SHADER
+    _upper_clip = ShaderMaterial.new()
+    _upper_clip.shader = clip_shader
+    _upper_clip.set_shader_parameter("upper", true)
+    _lower_clip = ShaderMaterial.new()
+    _lower_clip.shader = clip_shader
+    _lower_clip.set_shader_parameter("upper", false)
+    _directional_legs.material = _lower_clip
+
     _weapon_root = Node2D.new()
     _weapon_root.name = "WeaponRoot"
     # Muzzle offsets are expressed in grounded world pixels. The legacy
@@ -945,6 +1237,11 @@ func _begin_background_atlas_warmup() -> void:
             continue
         if not _canonical_bank_ready(weapon_id):
             _background_full_queue.append(weapon_id)
+        else:
+            # Previously cached banks also need their optional gait warmed.
+            call_deferred("_ensure_crouch_preview", weapon_id)
+            call_deferred("_ensure_pistol_vertical_preview", weapon_id)
+            call_deferred("_ensure_pistol_vertical_preview", weapon_id, true)
 
     _start_next_background_full_bank()
 
@@ -2088,6 +2385,8 @@ func _install_frames(frames: SpriteFrames, authored_full: bool) -> void:
     queue_redraw()
     if authored_full and _v6_sha_by_weapon.has(_rendered_weapon):
         call_deferred("_ensure_crouch_preview", _rendered_weapon)
+        call_deferred("_ensure_pistol_vertical_preview", _rendered_weapon)
+        call_deferred("_ensure_pistol_vertical_preview", _rendered_weapon, true)
     if (
         authored_full
         and v9_ready
@@ -2155,6 +2454,8 @@ func _sync_locomotion_playback(horizontal_speed_ratio: float) -> void:
     else:
         var walk_t := clampf(ratio / RUN_ENTER_SPEED_RATIO, 0.0, 1.0)
         cycle_hz = lerpf(WALK_CYCLE_HZ_MIN, WALK_CYCLE_HZ_MAX, smoothstep(0.0, 1.0, walk_t))
+    if _rendered_weapon == "machinegun" and _action == "run":
+        cycle_hz *= MACHINEGUN_RUN_CYCLE_MULTIPLIER
 
     # Let AnimatedSprite2D advance on the render clock. The old manual
     # floor(accumulator) stepping was quantized to the 60 Hz physics tick, so an
@@ -2200,7 +2501,13 @@ func _play_one_shot(name: String, hold: bool = false) -> void:
 func _on_body_frame_changed() -> void:
     if _body == null:
         return
-    _apply_body_transform(String(_body.animation), _body.frame)
+    var animation := String(_body.animation)
+    _apply_body_transform(animation, _body.frame)
+    # SpriteFrames advance on the render clock, not the physics tick.
+    # Follow the same authored socket immediately rather than letting the
+    # muzzle/flash trail a frame. Ignore transient callbacks during swaps.
+    if _body_ready and _using_full_atlas and _muzzle != null and _action == animation:
+        _sync_muzzle()
 
 func _apply_body_transform(action: String, frame_index: int) -> void:
     if _v10_ready_by_weapon.has(_rendered_weapon) and V10_ACTIONS.has(action):

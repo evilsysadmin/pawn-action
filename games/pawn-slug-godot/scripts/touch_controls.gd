@@ -21,6 +21,10 @@ var _touch_enabled := false
 var _orientation_blocked := false
 var _orientation_poll_remaining := 0.0
 var _rotate_notice: PanelContainer
+var _touch_targets: Dictionary = {}
+var _hold_actions: Dictionary = {}
+var _tap_actions: Dictionary = {}
+var _mouse_holds: Dictionary = {}
 
 func _ready() -> void:
     layer = 80
@@ -86,6 +90,8 @@ func orientation_blocked() -> bool:
     return _touch_enabled and _orientation_blocked
 
 func release_all() -> void:
+    _touch_targets.clear()
+    _mouse_holds.clear()
     _move_left = false
     _move_right = false
     _crouch = false
@@ -93,6 +99,44 @@ func release_all() -> void:
     _jump = false
     _fire = false
     _grenade = false
+
+func _notification(what: int) -> void:
+    if what in [NOTIFICATION_PAUSED, NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+        release_all()
+
+func _sync_hold(button: Button) -> void:
+    if not _hold_actions.has(button):
+        return
+    var setter: Callable = _hold_actions[button]
+    setter.call(bool(_mouse_holds.get(button, false)) or _touch_targets.values().has(button))
+
+func _input(event: InputEvent) -> void:
+    if not _touch_enabled or _orientation_blocked or not visible:
+        return
+    if not event is InputEventScreenTouch:
+        return
+    if event.pressed:
+        if _touch_targets.has(event.index):
+            return
+        for group in [_left_group, _right_group]:
+            if group == null or not group.visible:
+                continue
+            for child in group.get_children():
+                if child is Button and not child.disabled and child.is_visible_in_tree() and child.get_global_rect().has_point(event.position):
+                    _touch_targets[event.index] = child
+                    _sync_hold(child)
+                    get_viewport().set_input_as_handled()
+                    return
+    elif _touch_targets.has(event.index):
+        var target := _touch_targets[event.index] as Button
+        _touch_targets.erase(event.index)
+        get_viewport().set_input_as_handled()
+        if not is_instance_valid(target):
+            return
+        _sync_hold(target)
+        if not event.canceled and _tap_actions.has(target) and target.get_global_rect().has_point(event.position):
+            var action: Callable = _tap_actions[target]
+            action.call()
 
 func _detect_touch_device() -> bool:
     if DisplayServer.is_touchscreen_available():
@@ -194,21 +238,33 @@ func _build_ui() -> void:
 
     var weapon := _make_button("ARMA", SMALL_BUTTON_SIZE)
     weapon.position = Vector2(120.0, 20.0)
-    weapon.pressed.connect(func(): weapon_cycle_requested.emit(1))
+    _bind_tap(weapon, func(): weapon_cycle_requested.emit(1))
     _right_group.add_child(weapon)
 
     var pause := _make_button("Ⅱ", Vector2(54.0, 46.0))
     pause.position = Vector2(44.0, 24.0)
-    pause.pressed.connect(func(): pause_requested.emit())
+    _bind_tap(pause, func(): pause_requested.emit())
     _right_group.add_child(pause)
 
 func _bind_hold(button: Button, setter: Callable) -> void:
-    button.button_down.connect(func(): setter.call(true))
-    button.button_up.connect(func(): setter.call(false))
+    _hold_actions[button] = setter
+    button.button_down.connect(func():
+        _mouse_holds[button] = true
+        _sync_hold(button)
+    )
+    button.button_up.connect(func():
+        _mouse_holds.erase(button)
+        _sync_hold(button)
+    )
     button.mouse_exited.connect(func():
         if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-            setter.call(false)
+            _mouse_holds.erase(button)
+            _sync_hold(button)
     )
+
+func _bind_tap(button: Button, action: Callable) -> void:
+    _tap_actions[button] = action
+    button.pressed.connect(action)
 
 func _make_button(text: String, size: Vector2, accent := false) -> Button:
     var button := Button.new()

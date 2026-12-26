@@ -144,6 +144,13 @@ static func can_restore(runtime, state: Dictionary) -> bool:
                         var max_hp: int = runtime._destructible_setpieces[index]["max_hp"]
                         if not Snapshot._int_between(saved["hp"], 0, max_hp) or saved["destroyed"] != (saved["hp"] == 0):
                             return false
+    if w.has("obstacle_hp"):
+        var health: Array = w["obstacle_hp"]
+        if health.size() != runtime._obstacle_records.size():
+            return false
+        for index in range(health.size()):
+            if not Snapshot._int_between(health[index], 0, int(runtime._obstacle_records[index]["max_hp"])):
+                return false
     if not _roster_valid(runtime, w["enemies"], w["setpieces"]):
         return false
     if w["boss_spawned"]:
@@ -207,6 +214,7 @@ static func apply(runtime, state: Dictionary) -> bool:
         item["collision"].disabled = item["destroyed"]
         item["visual"].set_health_ratio(float(item["hp"]) / maxf(1.0, float(item["max_hp"])))
         item["visual"].set_destroyed(item["destroyed"])
+    runtime._restore_obstacle_health(w.get("obstacle_hp", []))
     runtime.enemies.assign(w["enemies"])
     runtime.boss = w["boss"]
     runtime.boss_spawned = w["boss_spawned"]

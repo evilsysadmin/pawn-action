@@ -1,5 +1,7 @@
 extends Node2D
 
+signal obstacles_updated(dirty_rect: Rect2)
+
 # Lightweight, deterministic 2D world dressing for Pawn Slug. This deliberately
 # stays procedural so the browser export gets depth and atmosphere without
 # pulling heavy scene art into the critical runtime bundle.
@@ -9,6 +11,7 @@ var _floor_y := 610.0
 var _platforms: Array[Rect2] = []
 var _obstacles: Array[Rect2] = []
 var _obstacle_specs: Array[Dictionary] = []
+var _obstacle_wreckage: Array[Dictionary] = []
 var _theme := "night_front"
 var _platform_specs: Array[Dictionary] = []
 var _dressing_specs: Array[Dictionary] = []
@@ -43,6 +46,13 @@ func configure(world_size: Vector2, floor_y: float, platforms: Array[Rect2], obs
         reduced_motion = bridge != null and bool(bridge.prefersReducedMotion())
     _industrial_ambient.configure(_story_prop_specs, _theme, reduced_motion)
     queue_redraw()
+
+func update_obstacles(obstacles: Array[Rect2], obstacle_specs: Array[Dictionary], wreckage: Array[Dictionary] = [], dirty_rect: Rect2 = Rect2()) -> void:
+    _obstacles = obstacles.duplicate()
+    _obstacle_specs = obstacle_specs.duplicate(true)
+    _obstacle_wreckage = wreckage.duplicate(true)
+    queue_redraw()
+    obstacles_updated.emit(dirty_rect)
 
 # Generated during build, imported into the same PCK as the level.
 # Local editor sessions without generated files keep the procedural baseline.
@@ -91,6 +101,7 @@ func _draw() -> void:
     _draw_map_architecture()
     _draw_platforms()
     _draw_obstacles()
+    _draw_obstacle_wreckage()
     _draw_platform_authored_dressing()
     _draw_foreground_props()
     _draw_foreground_story_props()
@@ -490,6 +501,18 @@ func _draw_industrial_platform_panels(platform: Rect2, trim: Color, platform_ind
         if panel.size.x >= 28.0 and panel.size.y >= 9.0 and variation > 0.60:
             var scratch := Vector2(panel.position.x + 9.0, panel.end.y - 3.0)
             draw_line(scratch, scratch + Vector2(8.0, -2.0), Color(trim.r, trim.g, trim.b, 0.40), 1.0)
+        # Alternate recessed ventilation slots with service plates so adjacent
+        # gantries do not all read as the same repeated steel beam.
+        if panel.size.x >= 28.0 and panel.size.y >= 9.0:
+            if variation < 0.28:
+                var slot_y := panel.position.y + 3.0
+                for slot in range(3):
+                    var slot_x := panel.get_center().x - 9.0 + float(slot) * 6.0
+                    draw_line(Vector2(slot_x, slot_y), Vector2(slot_x + 3.0, slot_y), Color("10191d"), 1.5)
+            elif variation > 0.78:
+                var plate := Rect2(panel.get_center() - Vector2(7.0, 3.0), Vector2(14.0, 6.0))
+                draw_rect(plate, Color("1b292e"), true)
+                draw_line(plate.position + Vector2(2.0, 2.0), plate.position + Vector2(12.0, 2.0), Color(0.71, 0.56, 0.30, 0.65), 1.0)
     # Keep the gold navigation edge bright and continuous, above the new face.
     draw_line(platform.position, Vector2(platform.end.x, platform.position.y), trim, 3.0)
 
@@ -622,6 +645,47 @@ func _draw_obstacles() -> void:
                 _draw_obstacle_stone_ruin(obstacle, index)
             _:
                 _draw_obstacle_generic(obstacle)
+        _draw_obstacle_damage(obstacle, float(spec.get("_damage_ratio", 0.0)))
+
+func _draw_obstacle_wreckage() -> void:
+    for item in _obstacle_wreckage:
+        var rect: Rect2 = item["rect"]
+        var kind := String(item.get("kind", "crate"))
+        var dark := Color("3c3930")
+        var light := Color("7e7155")
+        if kind in ["barrels", "container_stack", "bollards"]:
+            dark = Color("303c3f")
+            light = Color("687377")
+        elif kind in ["rockfall", "bunker_block", "stone_ruin"]:
+            dark = Color("424440")
+            light = Color("85877c")
+        var y := rect.end.y - 2.0
+        for i in range(3):
+            var x := rect.position.x + rect.size.x * (0.18 + float(i) * 0.29)
+            var width := minf(16.0, rect.size.x * 0.20)
+            var height := 4.0 + float(i % 2) * 3.0
+            draw_colored_polygon(PackedVector2Array([
+                Vector2(x - width * 0.5, y), Vector2(x - width * 0.25, y - height),
+                Vector2(x + width * 0.35, y - height * 0.75), Vector2(x + width * 0.5, y),
+            ]), dark)
+            draw_line(Vector2(x - width * 0.25, y - height), Vector2(x + width * 0.35, y - height * 0.75), light, 1.0)
+
+func _draw_obstacle_damage(rect: Rect2, ratio: float) -> void:
+    if ratio < 0.22:
+        return
+    var ink := Color(0.035, 0.035, 0.030, 0.65)
+    var glint := Color(0.75, 0.61, 0.39, 0.28)
+    var center := rect.position + rect.size * Vector2(0.56, 0.48)
+    var span := minf(13.0, minf(rect.size.x, rect.size.y) * 0.22)
+    var line := PackedVector2Array([
+        center + Vector2(-span * 0.75, -span), center + Vector2(-span * 0.15, -span * 0.2),
+        center + Vector2(-span * 0.42, span * 0.35), center + Vector2(span * 0.45, span),
+    ])
+    draw_polyline(line, ink, 2.2, true)
+    draw_line(center + Vector2(-span * 0.15, -span * 0.2), center + Vector2(span * 0.72, -span * 0.56), ink, 1.8, true)
+    if ratio >= 0.55:
+        draw_line(center + Vector2(-span * 0.42, span * 0.35), center + Vector2(-span * 0.92, span * 0.70), ink, 2.0, true)
+        draw_line(center + Vector2(span * 0.40, span * 0.75), center + Vector2(span * 0.82, span * 0.95), glint, 1.0, true)
 
 func _draw_obstacle_generic(rect: Rect2) -> void:
     draw_rect(rect, Color("3d4546"), true)

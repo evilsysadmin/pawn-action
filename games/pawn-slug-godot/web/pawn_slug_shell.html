@@ -254,6 +254,43 @@
         window.addEventListener("focus", checkRelease);
         document.addEventListener("visibilitychange", checkRelease);
       }
+      // Staging-only, coarse game presence from real Godot lifecycle events.
+      // No account, stage, save, token, or client timestamp reaches the API.
+      const presenceEnabled = window.location.origin === "https://staging.pawnaction.shadowops.dpdns.org"
+        && releasePattern.test(loadedRelease || "");
+      let presencePhase = "";
+      let presenceWatchStarted = false;
+      let presenceInFlight = false;
+      let lastPresence = -Infinity;
+      async function sendPresence() {
+        if (!presenceEnabled || !presencePhase || bootFailed || presenceInFlight || document.hidden
+            || window.__pawnSlugPortraitBlocked?.() || performance.now() - lastPresence < 30000) return;
+        lastPresence = performance.now();
+        presenceInFlight = true;
+        try {
+          await fetch("/api/pawn-action/presence", {
+            method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({phase: presencePhase}), signal: AbortSignal.timeout(3000),
+          });
+          // Telemetry never renews auth, navigates, retries a 401 or blocks play.
+        } catch (_) {
+          // Unavailable/older staging edge: keep playing without telemetry.
+        } finally { presenceInFlight = false; }
+      }
+      function setPresencePhase(phase) {
+        if (!presenceEnabled) return;
+        presencePhase = ["lobby", "playing", "results"].includes(phase) ? phase : "";
+        if (!presenceWatchStarted && presencePhase) {
+          presenceWatchStarted = true;
+          window.setInterval(sendPresence, 30000);
+          window.addEventListener("focus", sendPresence);
+          document.addEventListener("visibilitychange", sendPresence);
+        }
+        // Godot reports ready and an invalid restore in the same frame.
+        // Defer the initial observation so the invalid state wins.
+        if (presencePhase) queueMicrotask(sendPresence);
+      }
       document.getElementById("release-update").addEventListener("click", () => {
         if (!availableRelease || releaseNotice.hidden) return;
         if (missionCallback && !flushMission()) { missionStatus("failed"); return; }
@@ -390,6 +427,8 @@
         } catch (_) { return 'blocked'; }
       };
       const saveMission = (stage, data, kind) => {
+        if (presencePhase === "playing" && validStage(stage) && (kind === "victory" || kind === "defeat"))
+          setPresencePhase("results"); // includes restored completed missions
         lastMissionWriteOk = false;
         if (missionResetting || !validStage(stage) || !missionEnabled() ||
             typeof data !== 'string' || !data.length || data.length > 524288) return false;
@@ -411,6 +450,7 @@
         return lastMissionWriteOk;
       };
       const leaveMission = stage => {
+        if (validStage(stage)) setPresencePhase("");
         if (!validStage(stage) || !missionEnabled()) return;
         missionCallback = null;
         try { sessionStorage.setItem(routeKey, 'menu'); } catch (_) {}
@@ -444,6 +484,7 @@
         prefersReducedMotion: () => Boolean(
           window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
         ),
+        currentOrigin: () => window.location.origin,
         selectedStage: () => new URLSearchParams(window.location.search).get('stage') || '',
         visualProbeX: () => typeof window.__pawnSlugVisualProbeX === 'number'
           ? window.__pawnSlugVisualProbeX : null,
@@ -459,6 +500,10 @@
         },
         notifyParent: (type) => {
           if (type === 'ready' || type === 'menu-ready') window.__pawnSlugGodotVisualReady();
+          if (type === 'menu-ready') setPresencePhase("lobby");
+          else if (type === 'ready') setPresencePhase("playing");
+          else if (type === 'gameover' || type === 'victory') setPresencePhase("results");
+          else if (type === 'mission-save-invalid') setPresencePhase("");
           window.parent.postMessage({ source: 'pawn-slug-godot', type }, '*');
         },
       });
