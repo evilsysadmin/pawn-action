@@ -173,6 +173,38 @@ func _self_test() -> void:
     if candidate._muzzle.position != Vector2(47, -47):
         _fail("Explicit crouch walk socket was ignored")
         return
+    # Real art node: per-weapon flash tint is non-stacking and never changes
+    # the muzzle socket or authored pose. Damage/ reduced motion take priority.
+    var original_muzzle: Vector2 = candidate._muzzle.global_position
+    var original_animation: StringName = candidate._body.animation
+    var previous_red := 1.0
+    for weapon_id in ["machinegun", "pistol", "shotgun", "panzerfaust"]:
+        candidate.pulse_shot_light(weapon_id, false)
+        var tint: Color = candidate._body.self_modulate
+        if tint.r <= previous_red or tint.a != 1.0 or candidate._muzzle.global_position != original_muzzle or candidate._body.animation != original_animation:
+            _fail("Shot light changed socket/pose or lost weapon identity: " + weapon_id)
+            return
+        previous_red = tint.r
+        candidate.pulse_shot_light(weapon_id, false)
+        if candidate._body.self_modulate != tint:
+            _fail("Shot light stacked on repeated fire")
+            return
+    candidate._shot_light_remaining = Art.SHOT_LIGHT_SECONDS * 0.5
+    candidate._sync_modulate()
+    if candidate._body.self_modulate.r <= 1.0 or candidate._body.self_modulate.r >= previous_red:
+        _fail("Shot light did not fade")
+        return
+    candidate._hurt_remaining = 0.2
+    candidate._sync_modulate()
+    if candidate._body.self_modulate != Color.WHITE:
+        _fail("Shot light overrode damage")
+        return
+    candidate._hurt_remaining = 0.0
+    candidate.pulse_shot_light("panzerfaust", true)
+    if candidate._body.self_modulate != Color.WHITE or candidate._shot_light_remaining != 0.0:
+        _fail("Reduced motion did not suppress shot light")
+        return
+    print("SHOT_LIGHT_SMOKE OK weapons=4 no_socket_change=true")
     # Production preview code must fail closed away from the exact staging
     # origin and must not mutate a bank on invalid/corrupt bytes.
     if candidate._crouch_preview_url("pistol", "https://example.com") != "" or candidate._crouch_preview_url("../pistol", Art.CROUCH_PREVIEW_ORIGIN) != "":

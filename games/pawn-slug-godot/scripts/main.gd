@@ -464,6 +464,7 @@ func _on_player_fired(origin: Vector2, direction: Vector2, shot: Dictionary) -> 
     combat_audio.play_weapon(weapon)
     _kick_camera_for_weapon(weapon, safe_direction)
     _add_muzzle_fx(origin, safe_direction, weapon)
+    player.pulse_shot_light(weapon, _reduced_motion)
     # One case per actual trigger event, never per shotgun pellet.
     if not _reduced_motion:
         _casings.emit_case(origin, safe_direction, float(player.facing), weapon)
