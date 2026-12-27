@@ -1,4 +1,5 @@
 name: Signal staging after green main CI
+run-name: Pawn Action signal ${{ github.event.workflow_run.head_sha }} ${{ github.event.workflow_run.id }}
 on:
   workflow_run:
     workflows: ['Pawn Action · Godot / Web CI']
@@ -12,6 +13,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   signal:
-    uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@81f351bf4058e972385f71598aa8756069c32b49
+    uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@39c9341bcc1e39b9ddb2b1e71cb6400044784cfe
     secrets:
       infra_actions_token: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}

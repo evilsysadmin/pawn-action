@@ -1,0 +1,17 @@
+name: Discover missing Pawn Action staging signal
+on:
+  workflow_run:
+    workflows: ['Pawn Action · Godot / Web CI']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pawn-action-staging-discovery-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  discover:
+    uses: evilsysadmin/shadowops-infra/.github/workflows/pawn-action-staging-discovery.yml@39c9341bcc1e39b9ddb2b1e71cb6400044784cfe
+    secrets:
+      infra_actions_token: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}
