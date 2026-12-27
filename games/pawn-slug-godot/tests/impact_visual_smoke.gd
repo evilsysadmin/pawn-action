@@ -5,7 +5,7 @@ const CombatAudio := preload("res://scripts/combat_audio.gd")
 const MuzzleArt := preload("res://scripts/muzzle_visual.gd")
 
 func _initialize() -> void:
-    if not _check_shot_visuals():
+    if not _check_shot_visuals() or not _check_impact_visual_profiles():
         quit(1)
         return
     var cases := [
@@ -171,4 +171,24 @@ func _check_shot_visuals() -> bool:
                 push_error("Tracer maximum not bounded: " + weapon)
                 return false
     print("SHOT_VISUAL_SMOKE OK weapons=4 flame_variants=true launch_clipping=true")
+    return true
+
+func _check_impact_visual_profiles() -> bool:
+    var seen := {}
+    for surface in ["metal", "wood", "concrete", "dust", "body", "neutral"]:
+        var p := ImpactArt.profile(surface)
+        if seen.has(p) or p.x < 0.10 or p.x > 0.35 or p.y < 1.0 or p.y > 7.0 or p.z > 30.0:
+            push_error("Unbounded or identical impact profile: " + surface)
+            return false
+        seen[p] = true
+        if not is_equal_approx(ImpactArt.lifetime(surface, true), 0.10):
+            push_error("Reduced-motion impact duration not bounded")
+            return false
+    if ImpactArt.profile("unknown") != ImpactArt.profile("neutral") or ImpactArt.core_intensity(0.0) != 1.0 or ImpactArt.core_intensity(0.075) != 0.0:
+        push_error("Invalid impact fallback or flash envelope")
+        return false
+    if ImpactArt.core_intensity(0.0375) <= 0.0 or ImpactArt.core_intensity(0.0375) >= 1.0 or ImpactArt.MAX_EFFECTS != 64 or ImpactArt.FOREGROUND_Z <= 5:
+        push_error("Invalid impact fade or draw budget")
+        return false
+    print("IMPACT_VISUAL_SMOKE OK surfaces=6 foreground=true budget=64")
     return true
